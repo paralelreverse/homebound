@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "homebound"
-version = "1.0.0"
+version = "1.1.0"
 description = "Back up your Android phone to your Linux PC whenever it comes home"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"

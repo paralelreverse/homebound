@@ -1,0 +1,28 @@
+# Open tasks
+
+Work nobody has finished yet. To see what is being worked on **right now**, run
+`python tools/agents.py status`. To take a task, use the `start` command in [AGENTS.md](AGENTS.md);
+don't mark it here. Remove a task in the same pull request that finishes it.
+
+## Never tested
+
+- [ ] `docker-image`: build the image from `truenas/Dockerfile` and start it with the compose file.
+- [ ] `truenas-install`: install on a real TrueNAS SCALE box by following `truenas/README.md`, with GPU.
+- [ ] `flatpak-build`: build and start the Flatpak on Linux, and click through the GTK app, including
+      "Restore others" and the new-phone checkbox when pairing.
+- [ ] `gpu-encoding`: 4K to 1080p with VA-API and NVENC on real hardware (tests used the CPU).
+- [ ] `real-phone`: backup and restore on real phones, including a restore onto a *second* phone. The
+      emulator only restored its own backup; two phones are covered by the server tests alone.
+- [ ] `restore-contacts-calendar`: restore with real contacts and calendar events. The emulator had none.
+- [ ] `app-reinstall`: finish one app reinstall. The emulator test was cancelled at Google Play
+      Protect's prompt, and apps with split APKs were never tried.
+
+## Improvements
+
+- [ ] `app-retry`: an app whose reinstall is cancelled can only be retried by restoring Apps again,
+      because its APK is deleted (`AppReinstaller.kt`).
+- [ ] `gtk-keep-copies`: the desktop app has no switch for keeping the 1080p copies; only the admin page has.
+
+## For the user to decide
+
+- [ ] `license`: the project files say GPL-3.0-or-later, but there is no `LICENSE` file. Confirm the licence, then add it.
