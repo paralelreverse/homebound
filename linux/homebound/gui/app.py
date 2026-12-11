@@ -20,6 +20,7 @@ class HomeboundApp(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.core: HomeboundCore | None = None
         self.window = None
+        self._alpha_open = False
         self.add_main_option("background", ord("b"), GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Start without opening a window", None)
 
@@ -72,7 +73,7 @@ class HomeboundApp(Adw.Application):
 
     def _show_alpha_notice(self):
         """Nothing can be used before the user accepts; declining closes the app."""
-        if getattr(self, "_alpha_open", False):
+        if self._alpha_open:
             return
         self._alpha_open = True
         dialog = Adw.AlertDialog(heading=ALPHA_TITLE, body="\n\n".join(ALPHA_TEXT))
@@ -93,7 +94,9 @@ class HomeboundApp(Adw.Application):
 
     def window_closed(self):
         self.window = None
-        if not self.core.config.get("run_in_background", True):
+        self._alpha_open = False
+        # Don't keep running in the background for someone who never accepted the notice.
+        if not self.core.config.get("run_in_background", True) or not self.core.config.get("alpha_accepted"):
             self.quit()
 
     def _quit(self, *_):

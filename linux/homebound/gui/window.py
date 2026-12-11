@@ -153,7 +153,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_close(self, *_):
         GLib.source_remove(self._timer)
-        if self.core.config.get("run_in_background", True) and not getattr(self.app, "_told_background", False):
+        stays = self.core.config.get("run_in_background", True) and self.core.config.get("alpha_accepted")
+        if stays and not getattr(self.app, "_told_background", False):
             self.app._told_background = True
             n = Gio.Notification.new(APP_NAME)
             n.set_body("Still running in the background - your phone will back up when it comes home.")
