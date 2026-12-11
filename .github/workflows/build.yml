@@ -100,7 +100,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq flatpak flatpak-builder elfutils xvfb openbox xdotool imagemagick dbus-x11 libglib2.0-bin
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
         with:
           path: linux/.flatpak-builder
           key: flatpak-builder-${{ hashFiles('linux/io.github.homebound.Homebound.yml') }}
@@ -109,6 +110,12 @@ jobs:
         run: |
           flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --repo=repo --force-clean build-dir "$APP.yml"
           flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo repo "../$BUNDLE" "$APP"
+      # Saved right after building, so a failing check below doesn't throw away the long ffmpeg build.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: linux/.flatpak-builder
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Install the finished file
         run: |
           flatpak install --user --noninteractive "./$BUNDLE"
