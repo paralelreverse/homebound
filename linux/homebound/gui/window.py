@@ -1,0 +1,655 @@
+"""Main window: Phones, Storage, Videos and Activity pages."""
+
+from __future__ import annotations
+
+import io
+import threading
+import time
+
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+
+from .. import APP_NAME, CATEGORIES
+from ..storage import StorageError
+from . import background
+
+
+# ------------------------------------------------------------------ helpers
+
+def human(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(n) < 1000 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit in ("B", "KB", "MB") else f"{n:.1f} {unit}"
+        n /= 1000
+    return str(n)
+
+
+def when(ts) -> str:
+    if not ts:
+        return "never"
+    lt, now = time.localtime(ts), time.localtime()
+    if lt.tm_yday == now.tm_yday and lt.tm_year == now.tm_year:
+        return time.strftime("today %H:%M", lt)
+    if time.time() - ts < 2 * 86400 and (now.tm_yday - lt.tm_yday) % 365 == 1:
+        return time.strftime("yesterday %H:%M", lt)
+    return time.strftime("%d %b %Y %H:%M", lt)
+
+
+def action_row(title: str, subtitle: str = "", icon: str | None = None) -> Adw.ActionRow:
+    row = Adw.ActionRow(title=title, subtitle=subtitle)
+    row.set_use_markup(False)
+    if icon:
+        row.add_prefix(Gtk.Image.new_from_icon_name(icon))
+    return row
+
+
+def combo_row(title: str, subtitle: str, labels: list[str]) -> Adw.ComboRow:
+    row = Adw.ComboRow(title=title, subtitle=subtitle, model=Gtk.StringList.new(labels))
+    row.set_use_markup(False)
+    return row
+
+
+def qr_texture(text: str):
+    try:
+        import segno
+    except ImportError:
+        return None
+    qr = segno.make(text, error="m")
+    width, _ = qr.symbol_size(scale=1, border=3)
+    buf = io.BytesIO()
+    qr.save(buf, kind="png", scale=max(3, 330 // width), border=3, dark="#000000", light="#ffffff")
+    return Gdk.Texture.new_from_bytes(GLib.Bytes.new(buf.getvalue()))
+
+
+def confirm(parent, heading: str, body: str, action_label: str, on_yes) -> None:
+    dlg = Adw.AlertDialog(heading=heading, body=body)
+    dlg.add_response("cancel", "Cancel")
+    dlg.add_response("yes", action_label)
+    dlg.set_response_appearance("yes", Adw.ResponseAppearance.DESTRUCTIVE)
+    dlg.set_default_response("cancel")
+    dlg.connect("response", lambda d, r: on_yes() if r == "yes" else None)
+    dlg.present(parent)
+
+
+def alert(parent, heading: str, body: str) -> None:
+    dlg = Adw.AlertDialog(heading=heading, body=body)
+    dlg.add_response("ok", "OK")
+    dlg.present(parent)
+
+
+class Section:
+    """Rows of a PreferencesGroup that are rebuilt only when their identity changes."""
+
+    def __init__(self, group: Adw.PreferencesGroup):
+        self.group = group
+        self.rows: list = []
+        self.sig = object()
+
+    def rebuild(self, sig, make_rows) -> bool:
+        if sig == self.sig:
+            return False
+        for r in self.rows:
+            self.group.remove(r)
+        self.rows = make_rows()
+        for r in self.rows:
+            self.group.add(r)
+        self.sig = sig
+        return True
+
+
+# ===================================================================== window
+
+class MainWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title=APP_NAME, default_width=880, default_height=740)
+        self.app = app
+        self.core = app.core
+        self.toasts = Adw.ToastOverlay()
+        stack = Adw.ViewStack()
+        self.pages = [PhonesPage(self), StoragePage(self), VideosPage(self), ActivityPage(self)]
+        for page, (name, title, icon) in zip(self.pages, (
+                ("phones", "Phones", "phone-symbolic"),
+                ("storage", "Storage", "drive-harddisk-symbolic"),
+                ("videos", "Videos", "video-x-generic-symbolic"),
+                ("activity", "Activity", "document-open-recent-symbolic"))):
+            stack.add_titled_with_icon(page, name, title, icon)
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+        menu = Gio.Menu()
+        menu.append("Pair a Phone", "app.pair")
+        menu.append("About Homebound", "app.about")
+        menu.append("Quit and Stop Receiving Backups", "app.quit")
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True,
+                                       tooltip_text="Main menu"))
+        view = Adw.ToolbarView()
+        view.add_top_bar(header)
+        view.set_content(stack)
+        self.toasts.set_child(view)
+        self.set_content(self.toasts)
+        self.connect("close-request", self._on_close)
+        self._timer = GLib.timeout_add_seconds(2, self.refresh)
+        self.refresh()
+        if not self.core.config.get("locations"):
+            stack.set_visible_child_name("storage")
+
+    def refresh(self) -> bool:
+        for p in self.pages:
+            try:
+                p.refresh()
+            except Exception as e:  # noqa: BLE001 - never let a refresh kill the timer
+                print("refresh failed:", e)
+        return True
+
+    def toast(self, text: str) -> None:
+        self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+
+    def on_event(self, level: str, message: str) -> None:
+        self.pages[3].add_event(time.time(), level, message, None)
+
+    def open_pairing(self) -> None:
+        if not self.core.config.get("locations"):
+            self.toast("Tip: add a backup drive on the Storage page before the first backup")
+        PairingDialog(self).present(self)
+
+    def _on_close(self, *_):
+        GLib.source_remove(self._timer)
+        if self.core.config.get("run_in_background", True) and not getattr(self.app, "_told_background", False):
+            self.app._told_background = True
+            n = Gio.Notification.new(APP_NAME)
+            n.set_body("Still running in the background - your phone will back up when it comes home.")
+            self.app.send_notification("background", n)
+        self.app.window_closed()
+        return False
+
+
+# ================================================================= pairing
+
+class PairingDialog(Adw.Dialog):
+    def __init__(self, win: MainWindow):
+        super().__init__(title="Pair a Phone", content_width=460)
+        self.win = win
+        self.core = win.core
+        self.known = {d["id"] for d in self.core.list_devices()}
+        self.open = True
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                      margin_top=12, margin_bottom=24, margin_start=24, margin_end=24)
+        steps = Gtk.Label(wrap=True, xalign=0, label=(
+            "1. Install Homebound on your Android phone\n"
+            "2. Connect the phone to the same Wi-Fi network as this PC\n"
+            "3. Open the app and tap “Scan QR code”"))
+        box.append(steps)
+        self.restore_check = Gtk.CheckButton(
+            label="This is a new phone that should restore another phone's backup")
+        self.restore_check.connect("toggled", lambda *_: self._new_code())
+        box.append(self.restore_check)
+        self.picture = Gtk.Picture(can_shrink=False, halign=Gtk.Align.CENTER)
+        box.append(self.picture)
+        self.expiry = Gtk.Label(css_classes=["dim-label"])
+        box.append(self.expiry)
+        self.warning = Gtk.Label(wrap=True, css_classes=["warning"], visible=False)
+        box.append(self.warning)
+
+        exp = Gtk.Expander(label="Can't scan? Paste this pairing code into the app instead")
+        code_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6)
+        self.code = Gtk.Label(selectable=True, wrap=True, xalign=0, css_classes=["monospace", "caption"])
+        self.code.set_wrap_mode(Pango.WrapMode.CHAR)
+        copy = Gtk.Button(label="Copy code", halign=Gtk.Align.START)
+        copy.connect("clicked", self._copy)
+        code_box.append(self.code)
+        code_box.append(copy)
+        exp.set_child(code_box)
+        box.append(exp)
+
+        fp = self.core.fingerprint
+        box.append(Gtk.Label(wrap=True, xalign=0, css_classes=["dim-label", "caption"],
+                             label="PC fingerprint: " + " ".join(fp[i:i + 4] for i in range(0, 32, 4)) + "…"))
+
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        scroller = Gtk.ScrolledWindow(propagate_natural_height=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller.set_child(box)
+        view.set_content(scroller)
+        self.set_child(view)
+        self.connect("closed", self._closed)
+        self._new_code()
+        GLib.timeout_add_seconds(1, self._tick)
+
+    def _new_code(self):
+        self.info = self.core.create_pairing(restore=self.restore_check.get_active())
+        tex = qr_texture(self.info["uri"])
+        if tex:
+            self.picture.set_paintable(tex)
+            self.picture.set_size_request(tex.get_width(), tex.get_height())
+        self.code.set_label(self.info["uri"])
+        if not self.info["addresses"]:
+            self.warning.set_label("This PC doesn't seem to be connected to a network.")
+            self.warning.set_visible(True)
+        elif not self.core.server_state.get("running"):
+            self.warning.set_label(self.core.server_state.get("error") or "The backup server is not running.")
+            self.warning.set_visible(True)
+
+    def _copy(self, *_):
+        provider = Gdk.ContentProvider.new_for_bytes("text/plain;charset=utf-8",
+                                                     GLib.Bytes.new(self.info["uri"].encode()))
+        self.get_clipboard().set_content(provider)
+        self.win.toast("Pairing code copied")
+
+    def _tick(self) -> bool:
+        if not self.open:
+            return False
+        new = [d for d in self.core.list_devices() if d["id"] not in self.known]
+        if new:
+            self.win.toast(f"Paired with {new[0]['name']}")
+            self.close()
+            return False
+        left = int(self.info["expires"] - time.time())
+        if left <= 0:
+            self._new_code()
+            left = int(self.info["expires"] - time.time())
+        self.expiry.set_label(f"This code is valid for {left // 60}:{left % 60:02d} more minutes")
+        return True
+
+    def _closed(self, *_):
+        self.open = False
+
+
+# ================================================================== phones
+
+class PhonesPage(Adw.PreferencesPage):
+    def __init__(self, win: MainWindow):
+        super().__init__()
+        self.win, self.core = win, win.core
+        self.group = Adw.PreferencesGroup(
+            title="Paired phones",
+            description="Phones back up automatically whenever they join the same Wi-Fi network as this PC. "
+                        "Only new and changed files are sent, over an encrypted connection.")
+        pair = Gtk.Button(label="Pair Phone", css_classes=["suggested-action"])
+        pair.connect("clicked", lambda *_: win.open_pairing())
+        self.group.set_header_suffix(pair)
+        self.add(self.group)
+        self.section = Section(self.group)
+        self.rows: dict[str, Adw.ActionRow] = {}
+
+        pc = Adw.PreferencesGroup(title="This PC")
+        self.server_row = action_row("Backup server", "", "network-server-symbolic")
+        pc.add(self.server_row)
+        self.bg_row = Adw.SwitchRow(title="Run in the background",
+                                    subtitle="Keep receiving backups when the window is closed, and start at login")
+        self.bg_row.set_active(bool(self.core.config.get("run_in_background", True)))
+        self.bg_row.connect("notify::active", self._on_background)
+        pc.add(self.bg_row)
+        pc.add(action_row("Firewall", f"If phones can't find this PC, allow TCP port {self.core.config.get('port')} "
+                                      f"and UDP port {self.core.config.get('discovery_port')} "
+                                      "(e.g. “sudo ufw allow 47800/tcp && sudo ufw allow 47801/udp”).",
+                          "security-medium-symbolic"))
+        self.add(pc)
+
+    def _on_background(self, row, _pspec):
+        enabled = row.get_active()
+        self.core.config.update(lambda d: d.__setitem__("run_in_background", enabled))
+        background.set_autostart(enabled)
+
+    def refresh(self):
+        devices = self.core.list_devices()
+
+        def make():
+            self.rows = {}
+            if not devices:
+                return [action_row("No phones paired yet", "Click “Pair Phone” and scan the QR code with the app.",
+                                   "phone-symbolic")]
+            out = []
+            for d in devices:
+                row = action_row(d["name"], "", "phone-symbolic")
+                row.set_subtitle_lines(3)
+                btn = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
+                                 tooltip_text="Unpair", css_classes=["flat"])
+                btn.connect("clicked", self._unpair, d["id"], d["name"])
+                restore = Gtk.Switch(active=bool(d.get("restore_access")), valign=Gtk.Align.CENTER,
+                                     tooltip_text="May restore other phones' backups (e.g. a replacement phone)")
+                restore.connect("state-set", self._on_restore_access, d["id"])
+                row.add_suffix(Gtk.Label(label="Restore others", css_classes=["dim-label", "caption"]))
+                row.add_suffix(restore)
+                row.add_suffix(btn)
+                self.rows[d["id"]] = row
+                out.append(row)
+            return out
+
+        self.section.rebuild(tuple((d["id"], d["name"], d.get("restore_access")) for d in devices), make)
+        for d in devices:
+            row = self.rows.get(d["id"])
+            if not row:
+                continue
+            if d["active"] and d["session"]:
+                s = d["session"]
+                cur = s["current"].rsplit("/", 1)[-1]
+                sub = f"Backing up now… {s['files']} files received ({human(s['bytes'])})" + (f" · {cur}" if cur else "")
+            else:
+                sub = f"Last backup: {when(d['last_backup_finished'])}"
+                if d.get("last_backup_status") and d["last_backup_status"] != "ok":
+                    sub += f" ({d['last_backup_status']})"
+            sub += f"\n{d['files']:,} files · {human(d['bytes'])} on this PC"
+            if d["saved_on_phone"]:
+                sub += f" · {human(d['saved_on_phone'])} freed on the phone"
+            if d["model"]:
+                sub += f"\n{d['model']} · {d['os'] or ''} · last seen {when(d['last_seen'])} ({d['last_ip'] or '?'})"
+            row.set_subtitle(sub)
+
+        st = self.core.server_state
+        if st.get("running"):
+            from ..core import local_ipv4_addresses
+            ips = ", ".join(local_ipv4_addresses()) or "no network"
+            self.server_row.set_subtitle(f"Ready - listening on {ips} port {st['port']}")
+        else:
+            self.server_row.set_subtitle(st.get("error") or "Not running")
+
+    def _on_restore_access(self, _switch, state, device_id):
+        self.core.set_restore_access(device_id, state)
+        return False
+
+    def _unpair(self, _btn, device_id, name):
+        confirm(self.win, f"Unpair {name}?",
+                "The phone will stop backing up to this PC. Files that were already backed up stay on your drives.",
+                "Unpair", lambda: (self.core.remove_device(device_id), self.refresh()))
+
+
+# ================================================================= storage
+
+class StoragePage(Adw.PreferencesPage):
+    def __init__(self, win: MainWindow):
+        super().__init__()
+        self.win, self.core = win, win.core
+        self._updating = False
+        self._ids: list[str] = []
+        self.loc_group = Adw.PreferencesGroup(
+            title="Backup drives",
+            description="Folders on your hard drives where backups are stored. Add as many as you like: "
+                        "when a drive is full or unplugged, the next one is used.")
+        add = Gtk.Button(label="Add Drive or Folder")
+        add.connect("clicked", self._add)
+        self.loc_group.set_header_suffix(add)
+        self.add(self.loc_group)
+        self.loc_section = Section(self.loc_group)
+        self.loc_rows: dict[str, tuple] = {}
+
+        self.cat_group = Adw.PreferencesGroup(
+            title="What goes where",
+            description="Pick a drive for each kind of data. “Automatic” uses the first drive with enough space.")
+        self.cat_rows: dict[str, Adw.ComboRow] = {}
+        for key, (label, _folder) in CATEGORIES.items():
+            row = combo_row(label, "", ["Automatic"])
+            row.connect("notify::selected", self._on_category, key)
+            self.cat_rows[key] = row
+            self.cat_group.add(row)
+        self.add(self.cat_group)
+
+        safety = Adw.PreferencesGroup(title="Extra safety")
+        self.mirror_row = combo_row("Mirror everything to", "Keep a second copy of every backed-up file on another drive",
+                                    ["Off"])
+        self.mirror_row.connect("notify::selected", self._on_mirror)
+        safety.add(self.mirror_row)
+        self.free_row = Adw.SpinRow.new_with_range(0, 5000, 1)
+        self.free_row.set_title("Keep free on each drive (GB)")
+        self.free_row.set_subtitle("Homebound never fills a drive beyond this")
+        self.free_row.set_value(float(self.core.config.get("min_free_gb", 5)))
+        self.free_row.connect("notify::value", self._on_free)
+        safety.add(self.free_row)
+        self.versions_row = Adw.SwitchRow(
+            title="Keep old versions",
+            subtitle="When a file changes on the phone, the previous backup is moved to a “.versions” folder")
+        self.versions_row.set_active(bool(self.core.config.get("keep_versions", True)))
+        self.versions_row.connect("notify::active", lambda r, _p: self.core.config.update(
+            lambda d: d.__setitem__("keep_versions", r.get_active())))
+        safety.add(self.versions_row)
+        self.add(safety)
+
+    # -------------------------------------------------------------- refresh
+    def refresh(self):
+        statuses = self.core.storage.all_status()
+        sig = tuple((s["id"], s["label"], s["path"]) for s in statuses)
+
+        def make():
+            self.loc_rows = {}
+            if not statuses:
+                return [action_row("No backup drive yet", "Click “Add Drive or Folder” and choose a folder on "
+                                                          "the drive that should hold your phone backups.",
+                                   "drive-harddisk-symbolic")]
+            rows = []
+            for s in statuses:
+                row = action_row(s["label"], "", "drive-harddisk-symbolic")
+                row.set_subtitle_lines(2)
+                bar = Gtk.LevelBar(min_value=0, max_value=1, valign=Gtk.Align.CENTER, width_request=110)
+                row.add_suffix(bar)
+                btn = Gtk.Button(icon_name="list-remove-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                                 tooltip_text="Remove this location")
+                btn.connect("clicked", self._remove, s["id"], s["label"])
+                row.add_suffix(btn)
+                self.loc_rows[s["id"]] = (row, bar)
+                rows.append(row)
+            return rows
+
+        if self.loc_section.rebuild(sig, make):
+            self._rebuild_choices(statuses)
+        for s in statuses:
+            row, bar = self.loc_rows.get(s["id"], (None, None))
+            if not row:
+                continue
+            if s["online"]:
+                used = 1 - s["free"] / s["total"] if s["total"] else 0
+                bar.set_value(used)
+                bar.set_visible(True)
+                row.set_subtitle(f"{s['path']}\n{human(s['free'])} free of {human(s['total'])}")
+            else:
+                bar.set_visible(False)
+                row.set_subtitle(f"{s['path']}\nOffline: {s['reason']}")
+
+    def _rebuild_choices(self, statuses):
+        self._updating = True
+        try:
+            ids = [s["id"] for s in statuses]
+            labels = [s["label"] for s in statuses]
+            assign = self.core.config.get("category_locations", {})
+            for key, row in self.cat_rows.items():
+                row.set_model(Gtk.StringList.new(["Automatic"] + labels))
+                cur = assign.get(key, "auto")
+                row.set_selected(ids.index(cur) + 1 if cur in ids else 0)
+            self.mirror_row.set_model(Gtk.StringList.new(["Off"] + labels))
+            m = self.core.config.get("mirror_location")
+            self.mirror_row.set_selected(ids.index(m) + 1 if m in ids else 0)
+            self._ids = ids
+        finally:
+            self._updating = False
+
+    # ------------------------------------------------------------- actions
+    def _on_category(self, row, _pspec, key):
+        if self._updating:
+            return
+        i = row.get_selected()
+        value = "auto" if i == 0 or i > len(self._ids) else self._ids[i - 1]
+
+        def fn(d):
+            if value == "auto":
+                d["category_locations"].pop(key, None)
+            else:
+                d["category_locations"][key] = value
+        self.core.config.update(fn)
+
+    def _on_mirror(self, row, _pspec):
+        if self._updating:
+            return
+        i = row.get_selected()
+        value = None if i == 0 or i > len(self._ids) else self._ids[i - 1]
+        self.core.config.update(lambda d: d.__setitem__("mirror_location", value))
+        if value:
+            self.core.mirror.wake.set()
+            self.win.toast("Copying existing backups to the mirror drive in the background")
+
+    def _on_free(self, row, _pspec):
+        self.core.config.update(lambda d: d.__setitem__("min_free_gb", int(row.get_value())))
+
+    def _add(self, *_):
+        dialog = Gtk.FileDialog(title="Choose a Folder on Your Backup Drive", modal=True)
+        dialog.select_folder(self.win, None, self._on_folder)
+
+    def _on_folder(self, dialog, result):
+        try:
+            folder = dialog.select_folder_finish(result)
+        except GLib.Error:
+            return
+        path = folder.get_path() if folder else None
+        if not path:
+            alert(self.win, "Can't use this folder", "Please choose a folder on a local or mounted drive.")
+            return
+        try:
+            loc = self.core.storage.add_location(path)
+        except StorageError as e:
+            alert(self.win, "Can't use this folder", str(e))
+            return
+        self.win.toast(f"Backups can now be stored on {loc['label']}")
+        self.refresh()
+
+    def _remove(self, _btn, loc_id, label):
+        confirm(self.win, f"Remove {label}?",
+                "New backups will no longer be stored here. Files already on this drive are NOT deleted, and the "
+                "index of what was backed up is kept.", "Remove",
+                lambda: (self.core.storage.remove_location(loc_id), self.refresh()))
+
+
+# ================================================================== videos
+
+ENCODERS = [("auto", "Automatic (best GPU)"), ("vaapi", "VA-API (AMD / Intel GPU)"),
+            ("nvenc", "NVENC (NVIDIA GPU)"), ("cpu", "CPU only (slow)")]
+CODECS = [("hevc", "HEVC / H.265 (smallest)"), ("h264", "H.264 (most compatible)")]
+SIZES = [(720, "720p"), (1080, "1080p"), (1440, "1440p")]
+QUALITIES = [("high", "High"), ("balanced", "Balanced"), ("small", "Smallest files")]
+STATE_TEXT = {"queued": "Waiting", "running": "Converting", "done": "Ready - phone will pick it up when it "
+              "comes home", "failed": "Failed"}
+
+
+class VideosPage(Adw.PreferencesPage):
+    def __init__(self, win: MainWindow):
+        super().__init__()
+        self.win, self.core = win, win.core
+        tc = self.core.config.transcode()
+        g = Adw.PreferencesGroup(
+            title="Small copies for the phone",
+            description="Large videos (like 4K) stay in full quality on your drives. Your GPU makes a smaller copy, "
+                        "which replaces the original on the phone once the original is safely backed up.")
+        self.enabled = Adw.SwitchRow(title="Make phone-sized copies of large videos")
+        self.enabled.set_active(bool(tc.get("enabled", True)))
+        self.enabled.connect("notify::active", lambda r, _p: self._set("enabled", r.get_active()))
+        g.add(self.enabled)
+        self._choice(g, "Size on the phone", "Videos bigger than this are converted", "target_height", SIZES,
+                     tc.get("target_height", 1080))
+        self._choice(g, "Encoder", "", "encoder", ENCODERS, tc.get("encoder", "auto"))
+        self._choice(g, "Format", "", "codec", CODECS, tc.get("codec", "hevc"))
+        self._choice(g, "Quality", "", "quality", QUALITIES, tc.get("quality", "balanced"))
+        self.caps_row = action_row("Detected encoders", "Detecting…", "video-display-symbolic")
+        detect = Gtk.Button(label="Detect Again", valign=Gtk.Align.CENTER)
+        detect.connect("clicked", self._detect)
+        self.caps_row.add_suffix(detect)
+        g.add(self.caps_row)
+        self.saved_row = action_row("Space freed on phones so far", "")
+        g.add(self.saved_row)
+        self.add(g)
+
+        self.queue = Adw.PreferencesGroup(title="Queue")
+        retry = Gtk.Button(label="Retry Failed")
+        retry.connect("clicked", lambda *_: self.core.transcoder.retry_failed())
+        self.queue.set_header_suffix(retry)
+        self.add(self.queue)
+        self.section = Section(self.queue)
+        self.job_rows: dict[str, tuple] = {}
+
+    def _choice(self, group, title, subtitle, key, options, current):
+        row = combo_row(title, subtitle, [label for _v, label in options])
+        values = [v for v, _l in options]
+        row.set_selected(values.index(current) if current in values else 0)
+        row.connect("notify::selected", lambda r, _p: self._set(key, values[r.get_selected()]))
+        group.add(row)
+
+    def _set(self, key, value):
+        self.core.config.update(lambda d: d["transcode"].__setitem__(key, value))
+        self.core.transcoder.wake.set()
+
+    def _detect(self, *_):
+        self.caps_row.set_subtitle("Detecting…")
+
+        def work():
+            self.core.transcoder.detect(force=True)
+            GLib.idle_add(self.refresh)
+        threading.Thread(target=work, daemon=True).start()
+
+    def refresh(self):
+        tr = self.core.transcoder
+        if tr.caps is not None:
+            self.caps_row.set_subtitle(tr.available_summary())
+        st = tr.status()
+        self.saved_row.set_subtitle(human(st["saved_bytes"]))
+        jobs = st["jobs"]
+
+        def make():
+            self.job_rows = {}
+            if not jobs:
+                return [action_row("Nothing to convert", "4K videos appear here after a phone backs them up.")]
+            rows = []
+            for j in jobs:
+                row = action_row(j["path"].rsplit("/", 1)[-1], "", "video-x-generic-symbolic")
+                row.set_subtitle_lines(3)
+                bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, width_request=120)
+                row.add_suffix(bar)
+                self.job_rows[j["orig_sha256"]] = (row, bar)
+                rows.append(row)
+            return rows
+
+        self.section.rebuild(tuple((j["orig_sha256"], j["state"]) for j in jobs), make)
+        cur = st["current"]
+        for j in jobs:
+            row, bar = self.job_rows.get(j["orig_sha256"], (None, None))
+            if not row:
+                continue
+            text = STATE_TEXT.get(j["state"], j["state"])
+            progress = j["progress"] or 0
+            if j["state"] == "running" and cur and cur.get("path") == j["path"]:
+                progress = cur["progress"]
+                text = f"Converting {cur['from']} → {cur['to']} with {cur['encoder']} · {progress * 100:.0f}%"
+            elif j["state"] == "done" and j["out_size"]:
+                text += f"\n{human(j['orig_size'] or 0)} → {human(j['out_size'])} ({j['encoder']})"
+            elif j["state"] == "failed" and j["error"]:
+                text += ": " + j["error"].splitlines()[-1][:200]
+            row.set_subtitle(f"{j['device'] or ''} · {text}")
+            bar.set_visible(j["state"] in ("running", "done"))
+            bar.set_fraction(1.0 if j["state"] == "done" else progress)
+
+
+# ================================================================ activity
+
+class ActivityPage(Gtk.ScrolledWindow):
+    ICONS = {"error": "dialog-error-symbolic", "warning": "dialog-warning-symbolic"}
+
+    def __init__(self, win: MainWindow):
+        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.win = win
+        clamp = Adw.Clamp(maximum_size=800, margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
+        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"],
+                                valign=Gtk.Align.START)
+        clamp.set_child(self.list)
+        self.set_child(clamp)
+        self.count = 0
+        for e in reversed(win.core.events.recent(200)):
+            self.add_event(e["ts"], e["level"], e["message"], e["device"])
+
+    def add_event(self, ts, level, message, device):
+        row = Adw.ActionRow(title=message, subtitle=f"{when(ts)}" + (f" · {device}" if device else ""))
+        row.set_use_markup(False)
+        row.set_title_lines(0)
+        row.add_prefix(Gtk.Image.new_from_icon_name(self.ICONS.get(level, "emblem-ok-symbolic")))
+        self.list.prepend(row)
+        self.count += 1
+        if self.count > 400:
+            last = self.list.get_row_at_index(self.count - 1)
+            if last:
+                self.list.remove(last)
+                self.count -= 1
+
+    def refresh(self):
+        pass

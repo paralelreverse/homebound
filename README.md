@@ -1,0 +1,276 @@
+# Homebound
+
+Back up your Android phone to your Linux PC automatically, every time you come home.
+
+* **Pair once** with a QR code. After that the phone backs up by itself whenever it joins the
+  Wi-Fi network your PC is on (no app to open, no button to press).
+* **Everything that's reachable** without root: photos, videos, music & recordings, documents,
+  downloads, WhatsApp/Telegram media, SD cards, **SMS & MMS, call log, contacts, calendars**, and
+  optionally the APK files of your installed apps.
+* **Only what's new**: unchanged files are never re-read or re-sent, moved files are recognised by
+  their checksum, and interrupted transfers resume where they stopped.
+* **Encrypted**: TLS with the PC's certificate pinned during pairing; every file is verified with
+  SHA-256 before it counts as backed up.
+* **Several hard drives**: choose which drive stores which kind of data, overflow to the next drive
+  when one is full or unplugged, and optionally mirror everything to a second drive.
+* **4K videos**: the original stays on your PC's drive in full quality. The GPU (VA-API on
+  AMD/Intel, NVENC on NVIDIA) makes a 1080p copy, which replaces the original on the phone once the
+  original is safely stored, so the phone keeps a watchable, much smaller version.
+* **Restore to a new phone**: from the app, bring a phone's backup onto a new phone: photos, videos
+  (as the small copies if you like), music, files, messages, call log, contacts, calendar and apps.
+  Files already on the phone are skipped, and the PC recognises everything afterwards, so nothing is
+  uploaded twice.
+* **Runs on a NAS too**: a Docker image for TrueNAS SCALE (or any Docker host), managed from a
+  browser admin page.
+
+```
+ Phone (Android app)                               PC (Flatpak app)
+ ───────────────────                               ────────────────────────────────
+ Wi-Fi connects ──► WorkManager job                 HTTPS server :47800 ◄── UDP discovery :47801
+   find PC (last IP / UDP broadcast)  ──TLS──►      pairing, device keys
+   export SMS, calls, contacts, calendar            index of backed-up files (SQLite)
+   scan storage, skip unchanged files               drives: per-category, overflow, mirror
+   hash → "which do you need?"  ───────────►        resumable uploads, SHA-256 check, versions
+   upload missing files (resumable) ───────►        GPU transcoder: 4K → 1080p (ffmpeg)
+   download 1080p copies ◄─────────────────          keeps the 4K original
+   swap them in, free space
+```
+
+## Repository layout
+
+| Folder | What |
+|---|---|
+| `linux/` | PC app: Python 3 backup server (no third-party dependencies except `segno` for QR codes), GTK 4 + libadwaita UI, Flatpak manifest |
+| `android/` | Android app (Kotlin, Jetpack Compose, WorkManager, OkHttp) |
+| `truenas/` | Docker image + compose file for TrueNAS SCALE, with its own [README](truenas/README.md) |
+| `docs/PROTOCOL.md` | network protocol |
+
+---
+
+## Linux PC
+
+### Build and install the Flatpak
+
+```sh
+flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50
+cd linux
+flatpak-builder --user --install --force-clean build-dir io.github.homebound.Homebound.yml
+flatpak run io.github.homebound.Homebound
+```
+
+The build compiles ffmpeg 8.1 with VA-API, NVENC/NVDEC and x264, so the first build takes a while.
+
+To make a single-file bundle you can copy to another computer:
+
+```sh
+flatpak-builder --repo=repo --force-clean build-dir io.github.homebound.Homebound.yml
+flatpak build-bundle repo homebound.flatpak io.github.homebound.Homebound
+```
+
+### First start
+
+1. **Storage** tab → *Add Drive or Folder* and pick a folder on your backup HDD
+   (e.g. `/mnt/hdd1/PhoneBackup`). Add more drives if you like and choose under *What goes where*
+   which drive stores videos, photos, messages, and so on. *Mirror everything to* keeps a second copy
+   on another drive.
+2. **Phones** tab → *Pair Phone* and scan the QR code with the Android app.
+3. Leave *Run in the background* on: closing the window keeps the server running, and it starts at
+   login (through the XDG Background portal).
+
+Each location gets a small `.homebound-location` marker file. If a drive is unplugged its mount point
+has no marker, so Homebound never writes into the empty mount point by mistake. It uses the next drive
+instead and shows the location as *offline*.
+
+**Drives mounted somewhere else** than `/media`, `/run/media`, `/mnt` or your home folder need one extra permission:
+
+```sh
+flatpak override --user --filesystem=/srv/backup io.github.homebound.Homebound
+```
+
+**Firewall**: allow TCP 47800 and UDP 47801 on your home network, for example
+`sudo ufw allow 47800/tcp && sudo ufw allow 47801/udp` or
+`sudo firewall-cmd --permanent --add-port=47800/tcp --add-port=47801/udp && sudo firewall-cmd --reload`.
+
+**GPU encoding**: the *Videos* tab shows which encoders were detected.
+* AMD: works with the Mesa drivers that come with the Flatpak runtime.
+* Intel: `flatpak install flathub org.freedesktop.Platform.VAAPI.Intel//25.08`.
+* NVIDIA: proprietary driver 530 or newer. Flatpak installs the matching `GL.nvidia` extension.
+* With no usable GPU it falls back to the CPU (x264), which is much slower.
+
+### Where files go
+
+```
+/mnt/hdd1/PhoneBackup/
+  Pixel 9/
+    Photos/DCIM/Camera/IMG_20261201_101010.jpg
+    Videos/DCIM/Camera/VID_20261201_101500.mp4       ← 4K original
+    Music/Music/...
+    Files/Download/..., Files/Android/media/com.whatsapp/...
+    Messages/sms 2026-12-10 18-30-05.xml             ← new snapshot whenever messages change
+    Call log/calls 2026-12-10 18-30-05.xml
+    Contacts/contacts 2026-12-10 18-30-05.vcf
+    Calendar/calendar 2026-12-10 18-30-05.ics
+    Apps/apps.json, Apps/org.example.app/base.apk     ← apps you installed (not system apps)
+    .versions/...                                    ← older versions of files that changed
+    .transcoded/...                                  ← 1080p copies, for restoring a new phone
+```
+
+Files deleted on the phone are **kept** on the PC.
+
+### Headless / without Flatpak
+
+The server runs without a desktop too (e.g. on a home server or NAS):
+
+```sh
+pipx install ./linux        # or: cd linux && python3 -m homebound ...
+homebound add-location /mnt/hdd1/PhoneBackup
+homebound add-location /mnt/hdd2/PhoneBackup
+homebound status            # shows location ids
+homebound assign videos <id-of-hdd2>
+homebound mirror <id> | none
+homebound encoders          # detect VA-API / NVENC
+homebound serve             # run the server (e.g. from a systemd user service)
+homebound pair              # in a second terminal: prints the pairing QR code
+homebound pair --restore    # ... for a new phone that should restore another phone's backup
+homebound allow-restore "Pixel 9" [--off]   # same permission for a phone that's already paired
+```
+
+**Browser admin page.** For a server without a screen there's also a web page for everything the
+desktop app does (pairing QR code, drives, videos, activity):
+
+```sh
+homebound set-password      # user "admin"; the page is HTTPS on port 47802
+homebound serve --web
+```
+
+On TrueNAS or Docker, see [truenas/README.md](truenas/README.md).
+
+### Tests
+
+```sh
+cd linux
+python3 -m unittest tests/test_e2e.py -v
+```
+
+The end-to-end test starts the real HTTPS server and acts like a phone. It covers pairing (one-time
+tokens, certificate pin, wrong keys), resumable upload, incremental check, moved-file detection,
+versioning, export snapshots, corrupted-upload detection, unplugged-drive overflow, mirroring,
+LAN discovery, a real 4K → 1080p transcode that keeps rotation, audio and the recording date,
+restoring to a second phone (permission checks, paging, resumable downloads, files deleted on the old
+phone, the small video copies, and the new phone's first backup re-using everything), and the admin
+page (password, the cross-site-request header, pairing, settings).
+It needs `ffmpeg` on `PATH`; without it the video test is skipped.
+
+The Android app was also tested against the real server on an Android 16 emulator (reaching the PC at
+`10.0.2.2`): pairing by deep link, the automatic backup on joining Wi-Fi, a 4K video uploaded and
+swapped for its 1080p copy (rotation, audio and date kept; the PC copy byte-identical to the
+original), exports of call log, SMS, contacts and calendar, and a repeat backup that sends nothing
+when nothing changed. Restoring was tested there too: deleted photos, documents and music came back
+byte-identical with their dates, the call log was written back, messages were restored through the
+temporary default-SMS-app switch (texts and an MMS), a video already present as its 1080p copy was
+recognised and skipped, the next backup uploaded nothing, and an app's APK went through download,
+the "install unknown apps" permission and Android's install prompt (the final install was cancelled
+at Google Play Protect's prompt for the unknown test APK).
+
+---
+
+## Android
+
+### Build
+
+Open `android/` in Android Studio and press Run, or:
+
+```sh
+cd android
+./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+Requires Android 8.0 or newer.
+
+### Setup on the phone
+
+1. Open Homebound and tap **Scan QR code** (or *Paste code* with the code from the PC).
+2. Allow the permissions the app lists:
+   * **All files access**: read everything on internal storage and SD cards, and replace videos with
+     their small copy.
+   * **SMS, Call log, Contacts, Calendar**: needed for those exports.
+   * **Unrestricted battery**: lets Android start the backup on its own when you get home.
+3. Pick what to back up and when the small video copies should replace the originals: right away,
+   or after a day, week or month.
+
+### How the automatic backup works
+
+* The app registers a Wi-Fi network callback with Android. Android wakes the app when a Wi-Fi
+  network connects, even if the app isn't running. Android only delivers such a callback once, so the
+  app re-arms it every 15 minutes and tells "same connection as before" from "just joined" by the
+  network id. If you leave and come back within those 15 minutes, the re-arm or the hourly check
+  picks it up instead.
+* A background job then looks for the paired PC: first at its last address, then with a LAN broadcast.
+  On any other network it finds nothing and quietly stops, so no location permission or Wi-Fi name is needed.
+* At home it runs as a foreground service with a progress notification. An hourly check while on
+  Wi-Fi catches anything missed (e.g. photos taken at home).
+* If you leave mid-transfer, the next run resumes the partial file.
+
+### The 4K → 1080p swap, step by step
+
+1. The 4K video is uploaded and the PC verifies its SHA-256 and fsyncs it to disk.
+2. The PC's GPU makes the 1080p copy (HEVC by default, keeping audio, rotation, recording date and HDR metadata).
+   If it wouldn't save at least 15%, the phone keeps the original.
+3. The phone downloads the copy to a hidden temp file next to the original and verifies its checksum.
+4. Only if the phone's video is still byte-for-byte the one that was backed up, the copy replaces it.
+   The file keeps its name and date, and the gallery is refreshed.
+
+## Restoring
+
+### Onto a new phone (or the same one after a reset)
+
+1. Install Homebound on the new phone and pair it. On the PC, tick **"This is a new phone that should
+   restore another phone's backup"** before showing the code (or flip **Restore others** next to the
+   phone afterwards; on the command line `homebound pair --restore` / `allow-restore`). A phone can
+   always restore its *own* backup; other phones' backups need this permission.
+2. In the app, **Restore from a backup › Choose a backup…**, pick the old phone and what to bring back:
+   * **Phone-sized videos**: get the 1080p copies instead of the 4K originals, which stay on the PC.
+   * **Also files deleted from the phone**: files that were backed up and later deleted on the old
+     phone (e.g. to free up space). Off by default.
+3. The restore runs in the background and resumes if Wi-Fi drops. Files go back into the same folders
+   with their original dates (an SD card's files go to internal storage if that card isn't there).
+   A file that's already on the phone is skipped. If a *different* file has the same name, both are
+   kept. Nothing on the phone is deleted.
+4. A few things need a tap, because Android asks the user:
+   * **Call log** and **calendar** are written back as soon as you allow the permission. Calendars
+     come back as local calendars named "… (restored)"; Google/Exchange calendars also return by
+     signing in to the account.
+   * **Contacts** open in your Contacts app's import.
+   * **Messages**: only the default SMS app may write messages, so Homebound asks to become it for a
+     moment, restores SMS and MMS (skipping ones already there), then **Switch back** opens your
+     messaging app, which asks to be the default again.
+   * **Apps**: apps you installed yourself (not system apps) that are missing or older on the new
+     phone are reinstalled one by one; Android asks you to confirm each. Their data (logins,
+     settings, game progress) isn't part of an APK and isn't restored.
+5. The next backup recognises every restored file by its checksum, so nothing is uploaded again; restored
+   1080p videos count as the small copy of their 4K original.
+
+The PC keeps the 1080p copies it made (about 10% extra space) so step 2's phone-sized videos are
+available. To delete each copy once the phone has it instead, untick **Keep the copies** on the admin
+page's Videos tab, or set `"keep_small_copies": false` under `transcode` in `config.json`.
+
+### By hand
+
+| What | How |
+|---|---|
+| Photos, videos, music, files | copy the folders back to the phone (USB, or any file transfer app) |
+| Contacts | import the `.vcf` file in the Contacts app |
+| Calendar | import the `.ics` file in your calendar app |
+| SMS/MMS and call log | the XML files use the layout of the "SMS Backup & Restore" app, which can restore them |
+| Apps | install the APKs from `Apps/`; `apps.json` lists everything that was installed |
+
+## Limitations
+
+* App data (game saves, chat databases, settings) is private to each app on Android and can't be
+  read without root. Use each app's own backup (e.g. WhatsApp's chat backup, which lands in shared
+  storage and *is* picked up).
+* Google Play restricts the SMS, call log, all-files and "query all packages" permissions. Install
+  this app directly (APK / F-Droid style), not through Play.
+* Only the phone's swap is destructive, and it only happens after the original's checksum is
+  confirmed on the PC. Still, keep your drives healthy, and the mirror option exists for that.

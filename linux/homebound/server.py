@@ -1,0 +1,347 @@
+"""HTTPS API (TLS, certificate pinned by the phone) and the UDP discovery responder."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import socket
+import ssl
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import APP_NAME
+from .certgen import server_ssl_context
+from .core import ApiError
+
+log = logging.getLogger("homebound.server")
+
+MAX_JSON = 32 << 20
+_SHA = r"(?P<sha>[0-9a-f]{64})"
+_UID = r"(?P<uid>[A-Za-z0-9_-]{8,40})"
+_DEV = r"(?P<source>[0-9a-f]{16})"
+
+# (method, regex, handler name, needs auth)
+ROUTES = [
+    ("GET", r"/api/v1/hello", "hello", False),
+    ("POST", r"/api/v1/pair", "pair", False),
+    ("GET", r"/api/v1/status", "status", True),
+    ("POST", r"/api/v1/session/start", "session_start", True),
+    ("POST", r"/api/v1/session/finish", "session_finish", True),
+    ("POST", r"/api/v1/files/check", "files_check", True),
+    ("POST", r"/api/v1/files/deleted", "files_deleted", True),
+    ("POST", r"/api/v1/uploads", "upload_create", True),
+    ("GET", rf"/api/v1/uploads/{_UID}", "upload_status", True),
+    ("PUT", rf"/api/v1/uploads/{_UID}", "upload_data", True),
+    ("POST", rf"/api/v1/uploads/{_UID}/complete", "upload_complete", True),
+    ("GET", r"/api/v1/transcodes", "transcodes", True),
+    ("GET", rf"/api/v1/transcodes/{_SHA}/download", "transcode_download", True),
+    ("POST", rf"/api/v1/transcodes/{_SHA}/replaced", "transcode_replaced", True),
+    ("POST", rf"/api/v1/transcodes/{_SHA}/discard", "transcode_discard", True),
+    ("GET", r"/api/v1/restore/sources", "restore_sources", True),
+    ("GET", rf"/api/v1/restore/{_DEV}/manifest", "restore_manifest", True),
+    ("GET", rf"/api/v1/restore/{_DEV}/file", "restore_file", True),
+]
+_COMPILED = [(m, re.compile(p + r"/?$"), h, a) for m, p, h, a in ROUTES]
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = APP_NAME
+    sys_version = ""
+    timeout = 300  # seconds of socket inactivity
+
+    # ------------------------------------------------------------ plumbing
+    def log_message(self, fmt, *args):  # noqa: D401 - route to logging
+        log.debug("%s %s", self.client_address[0], fmt % args)
+
+    @property
+    def core(self):
+        return self.server.core
+
+    def do_GET(self):
+        self._dispatch("GET")
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+    def do_PUT(self):
+        self._dispatch("PUT")
+
+    def _dispatch(self, method: str):
+        path = self.path.split("?", 1)[0]
+        self._body_read = False
+        self._consumed = 0
+        try:
+            for m, rx, name, auth in _COMPILED:
+                match = rx.match(path)
+                if match and m == method:
+                    dev = self.core.authenticate(self.headers.get("Authorization"),
+                                                 self.client_address[0]) if auth else None
+                    getattr(self, "h_" + name)(dev, **match.groupdict())
+                    return
+            raise ApiError(404, "not_found")
+        except ApiError as e:
+            self._drain_or_close()
+            self._json({"error": e.code, "message": e.message, **e.extra}, e.status)
+        except ConnectionError:
+            self.close_connection = True
+        except Exception as e:  # noqa: BLE001
+            log.exception("request failed")
+            self.core.events.log(f"Server error on {method} {path}: {e}", "error")
+            self._drain_or_close()
+            self._json({"error": "internal", "message": str(e)}, 500)
+
+    def _drain_or_close(self):
+        """After an error the request body may be partly unread.  A small rest is read and dropped
+        (closing with unread data makes some systems reset the connection before the phone sees
+        the answer); otherwise the connection is not reused."""
+        if getattr(self, "_body_read", False):
+            return
+        rest = int(self.headers.get("Content-Length") or 0) - getattr(self, "_consumed", 0)
+        if rest <= 0:
+            return
+        if rest <= 1 << 20:
+            try:
+                self.rfile.read(rest)
+                self._body_read = True
+                return
+            except OSError:
+                pass
+        self.close_connection = True
+
+    def _counted(self):
+        """The request body stream, counting what the handler reads from it."""
+        handler, raw = self, self.rfile
+
+        class Counted:
+            def read(self, n=-1):
+                b = raw.read(n)
+                handler._consumed += len(b)
+                return b
+        return Counted()
+
+    def _json(self, obj, status: int = 200):
+        data = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _query(self) -> dict:
+        return dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
+
+    def _send_file(self, path):
+        """Stream a file, honouring "Range: bytes=N-" so interrupted downloads resume."""
+        try:
+            size = path.stat().st_size
+        except OSError:
+            raise ApiError(404, "file_missing", "The file is missing from the backup drive.") from None
+        start = 0
+        m = re.match(r"bytes=(\d+)-$", self.headers.get("Range", "").strip())
+        if m:
+            start = int(m.group(1))
+            if start >= size and size > 0:
+                raise ApiError(416, "bad_range")
+        self.send_response(206 if start else 200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(size - start))
+        self.send_header("Accept-Ranges", "bytes")
+        if start:
+            self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(start)
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_JSON:
+            raise ApiError(413, "too_large")
+        raw = self.rfile.read(length) if length else b""
+        self._body_read = True
+        if not raw:
+            return {}
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            raise ApiError(400, "bad_json") from None
+        if not isinstance(obj, dict):
+            raise ApiError(400, "bad_json")
+        return obj
+
+    # ------------------------------------------------------------ handlers
+    def h_hello(self, dev):
+        self._json(self.core.hello())
+
+    def h_pair(self, dev):
+        self._json(self.core.pair(self._body(), self.client_address[0]))
+
+    def h_status(self, dev):
+        self._json(self.core.device_status(dev))
+
+    def h_session_start(self, dev):
+        self._json(self.core.session_start(dev, self._body()))
+
+    def h_session_finish(self, dev):
+        self._json(self.core.session_finish(dev, self._body()))
+
+    def h_files_check(self, dev):
+        self._json(self.core.check_files(dev, self._body().get("files", [])))
+
+    def h_files_deleted(self, dev):
+        self._json(self.core.mark_deleted(dev, self._body().get("paths", [])))
+
+    def h_upload_create(self, dev):
+        self._json(self.core.create_upload(dev, self._body()))
+
+    def h_upload_status(self, dev, uid):
+        up = self.core.get_upload(dev, uid)
+        part = self.core.upload_part_path(up)
+        self._json({"id": uid, "offset": part.stat().st_size if part.exists() else 0, "size": up["size"]})
+
+    def h_upload_data(self, dev, uid):
+        up = self.core.get_upload(dev, uid)
+        try:
+            offset = int(self.headers.get("X-Upload-Offset", "0"))
+            length = int(self.headers["Content-Length"])
+        except (TypeError, ValueError, KeyError):
+            raise ApiError(400, "bad_request", "X-Upload-Offset and Content-Length are required") from None
+        lock = self.core.upload_lock(uid)
+        if not lock.acquire(blocking=False):
+            raise ApiError(409, "busy", "upload in progress on another connection")
+        try:
+            new_size = self.core.write_upload(dev, up, offset, length, self._counted())
+            self._body_read = True
+        finally:
+            lock.release()
+        self._json({"offset": new_size})
+
+    def h_upload_complete(self, dev, uid):
+        self._body()
+        self._json(self.core.complete_upload(dev, uid))
+
+    def h_transcodes(self, dev):
+        self._json(self.core.transcodes_for(dev))
+
+    def h_transcode_download(self, dev, sha):
+        self._send_file(self.core.transcode_output(dev, sha))
+
+    def h_transcode_replaced(self, dev, sha):
+        self._body()
+        self._json(self.core.transcode_finished(dev, sha, replaced=True))
+
+    def h_transcode_discard(self, dev, sha):
+        self._body()
+        self._json(self.core.transcode_finished(dev, sha, replaced=False))
+
+    def h_restore_sources(self, dev):
+        self._json(self.core.restore_sources(dev))
+
+    def h_restore_manifest(self, dev, source):
+        q = self._query()
+        cats = [c for c in q.get("categories", "").split(",") if c]
+        try:
+            limit = int(q.get("limit", 2000))
+        except ValueError:
+            limit = 2000
+        self._json(self.core.restore_manifest(dev, source, cats, q.get("after", ""), limit,
+                                              include_deleted=q.get("deleted") == "1"))
+
+    def h_restore_file(self, dev, source):
+        q = self._query()
+        if not q.get("path"):
+            raise ApiError(400, "bad_request", "path is required")
+        self._send_file(self.core.restore_file(dev, source, q["path"], q.get("small") == "1"))
+
+
+class HomeboundHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 32
+
+    def __init__(self, addr, core, ssl_ctx: ssl.SSLContext):
+        self.core = core
+        self.ssl_ctx = ssl_ctx
+        super().__init__(addr, Handler)
+
+    def finish_request(self, request, client_address):
+        # TLS handshake runs in the per-connection thread, so a slow or
+        # malicious client can't block the accept loop.
+        request.settimeout(20)
+        try:
+            tls = self.ssl_ctx.wrap_socket(request, server_side=True)
+        except (ssl.SSLError, OSError):
+            return
+        try:
+            self.RequestHandlerClass(tls, client_address, self)
+        except (ssl.SSLError, OSError, ConnectionError):
+            pass
+        finally:
+            try:
+                tls.close()
+            except OSError:
+                pass
+
+
+def start_https_server(core, port: int) -> HomeboundHTTPServer:
+    ctx = server_ssl_context(core.cert_path, core.key_path)
+    srv = HomeboundHTTPServer(("0.0.0.0", port), core, ctx)
+    t = threading.Thread(target=srv.serve_forever, name="homebound-https", daemon=True)
+    t.start()
+    return srv
+
+
+class DiscoveryResponder(threading.Thread):
+    """Answers UDP broadcasts from paired phones looking for this PC.
+
+    Phone sends:  {"t": "homebound-discover", "server_id": "<id>"}
+    We answer:    {"t": "homebound-here", "server_id": ..., "name": ..., "port": ...}
+    The phone then connects with TLS and checks the pinned certificate, so a
+    spoofed answer can't do more than waste a connection attempt.
+    """
+
+    def __init__(self, core, port: int):
+        super().__init__(name="homebound-discovery", daemon=True)
+        self.core = core
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("0.0.0.0", port))
+        self.sock.settimeout(1.0)
+        self.stopping = False
+
+    def stop(self):
+        self.stopping = True
+
+    def run(self):
+        while not self.stopping:
+            try:
+                data, addr = self.sock.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                msg = json.loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                continue
+            if not isinstance(msg, dict) or msg.get("t") != "homebound-discover":
+                continue
+            sid = self.core.config.get("server_id")
+            if msg.get("server_id") not in (None, sid):
+                continue
+            reply = {"t": "homebound-here", "server_id": sid, "name": self.core.config.get("server_name"),
+                     "port": self.core.config.get("port")}
+            try:
+                self.sock.sendto(json.dumps(reply).encode(), addr)
+            except OSError:
+                pass
+        self.sock.close()

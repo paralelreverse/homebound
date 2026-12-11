@@ -1,0 +1,9 @@
+android/
+docs/
+**/__pycache__
+**/*.pyc
+linux/build-dir/
+linux/.flatpak-builder/
+linux/repo/
+linux/tests/
+*.flatpak

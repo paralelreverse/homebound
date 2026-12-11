@@ -1,0 +1,718 @@
+"""The backup service: everything except HTTP parsing and the GUI."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import socket
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+from . import APP_NAME, CATEGORIES, PROTOCOL_VERSION, SNAPSHOT_CATEGORIES, VERSION
+from .certgen import ensure_certificate
+from .config import ConfigStore, Paths
+from .db import Database, EventLog
+from .storage import Mirror, Storage, StorageError, device_relative_path, phone_path_parts, safe_component
+from .transcode import Transcoder, sha256_file
+
+PAIRING_TTL = 600  # seconds a pairing QR code stays valid
+_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str = "", **extra):
+        super().__init__(message or code)
+        self.status, self.code, self.message, self.extra = status, code, message or code, extra
+
+
+def local_ipv4_addresses() -> list[str]:
+    found: list[str] = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))  # no packet is sent; picks the LAN interface
+        found.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.append(info[4][0])
+    except OSError:
+        pass
+    try:  # Linux: every local address, also inside the Flatpak sandbox
+        lines = Path("/proc/net/fib_trie").read_text().splitlines()
+        for i, line in enumerate(lines):
+            if "/32 host LOCAL" in line and i > 0:
+                found.append(lines[i - 1].split()[-1])
+    except OSError:
+        pass
+    out = []
+    for ip in found:
+        if ip.startswith(("127.", "169.254.", "0.")) or ip in out:
+            continue
+        out.append(ip)
+    # private LAN ranges first
+    out.sort(key=lambda ip: 0 if ip.startswith(("192.168.", "10.", "172.")) else 1)
+    return out
+
+
+class HomeboundCore:
+    def __init__(self, home: Path | None = None):
+        self.paths = Paths(home)
+        self.config = ConfigStore(self.paths.config_file)
+        self.db = Database(self.paths.db_file)
+        self.events = EventLog(self.db)
+        self.storage = Storage(self.config, self.events)
+        self.cert_path, self.key_path, self.fingerprint = ensure_certificate(self.paths.tls_dir)
+        self.transcoder = Transcoder(self)
+        self.mirror = Mirror(self)
+        self.server_state = {"running": False, "error": "", "port": None}
+        self._servers: list = []
+        self._threads: list[threading.Thread] = []
+        self._stop = threading.Event()
+        self._upload_locks: dict[str, threading.Lock] = {}
+        self._device_locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+        self._hashers: dict[str, tuple] = {}   # upload id -> (sha256 object, bytes hashed)
+        self.active_sessions: dict[str, dict] = {}
+
+    # ================================================================ lifecycle
+    def start(self) -> None:
+        from .server import DiscoveryResponder, start_https_server
+        port = int(self.config.get("port"))
+        try:
+            srv = start_https_server(self, port)
+            self._servers.append(srv)
+            self.server_state.update(running=True, error="", port=port)
+            self.events.log(f"Listening on port {port} ({', '.join(local_ipv4_addresses()) or 'no network'})")
+        except OSError as e:
+            self.server_state.update(running=False, error=f"Cannot listen on port {port}: {e}", port=port)
+            self.events.log(self.server_state["error"], "error")
+        try:
+            disc = DiscoveryResponder(self, int(self.config.get("discovery_port")))
+            disc.start()
+            self._threads.append(disc)
+        except OSError as e:
+            self.events.log(f"LAN discovery unavailable: {e}", "warning")
+        self.start_admin()
+        self.transcoder.start()
+        self.mirror.start()
+        self.mirror.wake.set()
+        hk = threading.Thread(target=self._housekeeping, name="homebound-housekeeping", daemon=True)
+        hk.start()
+        self._threads.append(hk)
+
+    def start_admin(self) -> None:
+        """The browser admin page, if it is enabled and has a password."""
+        wa = self.config.get("web_admin") or {}
+        if not wa.get("enabled") or getattr(self, "admin_server", None):
+            return
+        if not wa.get("password_hash"):
+            self.events.log("Admin page not started: set a password first (homebound set-password)", "warning")
+            return
+        from .web import start_admin_server
+        try:
+            self.admin_server = start_admin_server(self, int(wa.get("port", 47802)))
+            self._servers.append(self.admin_server)
+            ips = local_ipv4_addresses()
+            self.events.log(f"Admin page: https://{ips[0] if ips else '<this-server>'}:{wa.get('port', 47802)}/")
+        except OSError as e:
+            self.events.log(f"Cannot start the admin page on port {wa.get('port')}: {e}", "error")
+
+    def stop(self) -> None:
+        self._stop.set()
+        for srv in self._servers:
+            srv.shutdown()
+            srv.server_close()
+        for t in self._threads:
+            if hasattr(t, "stop"):
+                t.stop()
+        self.transcoder.stop()
+        self.mirror.stop()
+        self.server_state["running"] = False
+
+    def _housekeeping(self) -> None:
+        n = 0
+        while not self._stop.wait(5):
+            n += 1
+            self.config.maybe_reload()
+            if n % 720 == 1:  # hourly
+                now = time.time()
+                self.db.execute("DELETE FROM pairing_tokens WHERE expires < ?", (now,))
+                for up in self.db.query("SELECT * FROM uploads WHERE updated < ?", (now - 14 * 86400,)):
+                    self._drop_upload(up)
+                self.mirror.requeue_failed()
+
+    # ================================================================== helpers
+    def _lock_for(self, table: dict, key: str) -> threading.Lock:
+        with self._locks_guard:
+            if key not in table:
+                table[key] = threading.Lock()
+            return table[key]
+
+    def device_folder(self, device_id: str) -> str:
+        row = self.db.one("SELECT folder FROM devices WHERE id=?", (device_id,))
+        if not row:
+            raise ApiError(404, "unknown_device")
+        return row["folder"]
+
+    def hello(self) -> dict:
+        return {"app": APP_NAME, "version": VERSION, "protocol": PROTOCOL_VERSION,
+                "server_id": self.config.get("server_id"), "name": self.config.get("server_name")}
+
+    # ================================================================== pairing
+    def create_pairing(self, restore: bool = False) -> dict:
+        """A one-time pairing code.  restore=True also lets the new phone restore other phones'
+        backups (for setting up a replacement phone)."""
+        token = secrets.token_urlsafe(18)
+        now = time.time()
+        self.db.execute("INSERT INTO pairing_tokens(token_hash, created, expires, restore) VALUES (?,?,?,?)",
+                        (hashlib.sha256(token.encode()).hexdigest(), now, now + PAIRING_TTL, 1 if restore else 0))
+        addrs = local_ipv4_addresses()
+        q = urllib.parse.urlencode({
+            "v": PROTOCOL_VERSION,
+            "id": self.config.get("server_id"),
+            "n": self.config.get("server_name"),
+            "h": ",".join(addrs),
+            "p": self.config.get("port"),
+            "dp": self.config.get("discovery_port"),
+            "fp": self.fingerprint,
+            "t": token,
+        })
+        return {"uri": f"homebound://pair?{q}", "token": token, "expires": now + PAIRING_TTL, "addresses": addrs}
+
+    def pair(self, body: dict, ip: str) -> dict:
+        token = str(body.get("token", ""))
+        th = hashlib.sha256(token.encode()).hexdigest()
+        with self.db.tx() as c:
+            row = c.execute("SELECT * FROM pairing_tokens WHERE token_hash=?", (th,)).fetchone()
+            if not row or row["expires"] < time.time():
+                raise ApiError(403, "invalid_token", "This pairing code is invalid or has expired. "
+                                                     "Create a new one on the PC.")
+            c.execute("DELETE FROM pairing_tokens WHERE token_hash=?", (th,))
+            restore_access = int(row["restore"] or 0)
+        name = str(body.get("device_name") or "Android phone")[:80]
+        device_id = secrets.token_hex(8)
+        key = secrets.token_urlsafe(32)
+        base = safe_component(name)
+        folder, i = base, 2
+        while self.db.one("SELECT 1 FROM devices WHERE folder=?", (folder,)):
+            folder, i = f"{base} ({i})", i + 1
+        self.db.execute(
+            "INSERT INTO devices(id, name, model, os, folder, key_hash, paired_at, last_seen, last_ip, restore_access) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (device_id, name, str(body.get("model", ""))[:80], str(body.get("os", ""))[:80], folder,
+             hashlib.sha256(key.encode()).hexdigest(), time.time(), time.time(), ip, restore_access))
+        self.events.log(f"Paired new phone '{name}' from {ip}", device_id=device_id)
+        return {"device_id": device_id, "device_key": key, "server_id": self.config.get("server_id"),
+                "server_name": self.config.get("server_name")}
+
+    def authenticate(self, header: str | None, ip: str) -> dict:
+        if not header or not header.startswith("Bearer "):
+            raise ApiError(401, "unauthorized")
+        device_id, _, key = header[7:].strip().partition(".")
+        row = self.db.one("SELECT * FROM devices WHERE id=?", (device_id,))
+        if not row or not hmac.compare_digest(row["key_hash"], hashlib.sha256(key.encode()).hexdigest()):
+            raise ApiError(401, "unauthorized", "This phone is not paired with this PC (anymore).")
+        self.db.execute("UPDATE devices SET last_seen=?, last_ip=? WHERE id=?", (time.time(), ip, device_id))
+        return dict(row)
+
+    def list_devices(self) -> list[dict]:
+        out = []
+        for d in self.db.query("SELECT * FROM devices ORDER BY paired_at"):
+            d = dict(d)
+            s = self.db.one("SELECT COUNT(*) AS n, COALESCE(SUM(size),0) AS bytes, "
+                            "COALESCE(SUM(deleted_on_device),0) AS deleted FROM files WHERE device_id=?", (d["id"],))
+            d.update(files=s["n"], bytes=s["bytes"], deleted=s["deleted"])
+            d["saved_on_phone"] = self.db.one(
+                "SELECT COALESCE(SUM(orig_size - out_size),0) AS s FROM transcodes "
+                "WHERE device_id=? AND state='delivered'", (d["id"],))["s"]
+            d["active"] = d["id"] in self.active_sessions
+            d["session"] = self.active_sessions.get(d["id"])
+            d.pop("key_hash", None)
+            out.append(d)
+        return out
+
+    def set_restore_access(self, device_id: str, allowed: bool) -> None:
+        row = self.db.one("SELECT name FROM devices WHERE id=?", (device_id,))
+        if not row:
+            raise ApiError(404, "unknown_device")
+        self.db.execute("UPDATE devices SET restore_access=? WHERE id=?", (1 if allowed else 0, device_id))
+        self.events.log(f"'{row['name']}' {'may now' if allowed else 'may no longer'} restore other phones' backups",
+                        device_id=device_id)
+
+    def remove_device(self, device_id: str) -> None:
+        """Forget a phone.  Its backed-up files stay on the drives."""
+        name = self.db.one("SELECT name FROM devices WHERE id=?", (device_id,))
+        for table in ("files", "versions", "uploads", "transcodes"):
+            self.db.execute(f"DELETE FROM {table} WHERE device_id=?", (device_id,))
+        self.db.execute("DELETE FROM devices WHERE id=?", (device_id,))
+        if name:
+            self.events.log(f"Unpaired '{name['name']}' (its backup files were kept)")
+
+    # ================================================================= sessions
+    def session_start(self, dev: dict, body: dict) -> dict:
+        now = time.time()
+        wants = 1 if body.get("replace_videos", True) else 0
+        self.db.execute("UPDATE devices SET session_started=?, last_backup_started=?, wants_transcodes=? WHERE id=?",
+                        (now, now, wants, dev["id"]))
+        self.active_sessions[dev["id"]] = {"started": now, "files": 0, "bytes": 0, "current": ""}
+        if wants and self.config.transcode().get("enabled"):
+            # Videos backed up while replacement was off get a job now (small ones are skipped quickly).
+            self.db.execute(
+                "INSERT OR IGNORE INTO transcodes(device_id, orig_sha256, path, state, orig_size, created, updated) "
+                "SELECT device_id, sha256, path, 'queued', size, ?, ? FROM files "
+                "WHERE device_id=? AND category='videos' AND deleted_on_device=0", (now, now, dev["id"]))
+            self.transcoder.wake.set()
+        self.events.log("Backup started (requested on the phone)" if body.get("manual")
+                        else "Phone came home - backup started", device_id=dev["id"])
+        locs = self.storage.all_status()
+        return {"server": self.hello(), "locations_online": sum(1 for l in locs if l["online"]),
+                "locations": len(locs), "last_backup": dev.get("last_backup_finished"),
+                "transcode_enabled": bool(self.config.transcode().get("enabled"))}
+
+    def session_finish(self, dev: dict, body: dict) -> dict:
+        stats = body.get("stats") or {}
+        status = str(body.get("status") or "ok")[:200]
+        self.db.execute("UPDATE devices SET last_backup_finished=?, last_backup_status=?, last_backup_stats=? "
+                        "WHERE id=?", (time.time(), status, json.dumps(stats), dev["id"]))
+        self.active_sessions.pop(dev["id"], None)
+        up = stats.get("uploaded_files", 0)
+        mb = stats.get("uploaded_bytes", 0) / 1e6
+        self.events.log(f"Backup finished ({status}): {up} new files, {mb:.0f} MB", device_id=dev["id"])
+        return {"ok": True}
+
+    def _session_progress(self, device_id: str, current: str = "", add_bytes: int = 0, add_files: int = 0):
+        s = self.active_sessions.get(device_id)
+        if s is not None:
+            s["current"] = current or s["current"]
+            s["bytes"] += add_bytes
+            s["files"] += add_files
+
+    # =================================================================== files
+    def check_files(self, dev: dict, files: list) -> dict:
+        if not isinstance(files, list) or len(files) > 2000:
+            raise ApiError(400, "bad_request", "files must be a list of at most 2000 entries")
+        now = time.time()
+        results = []
+        others = [d for d in self.restore_source_ids(dev) if d != dev["id"]]
+        for f in files:
+            path, sha = str(f.get("path", "")), str(f.get("sha256", "")).lower()
+            category = str(f.get("category", "files"))
+            try:
+                phone_path_parts(path)
+            except StorageError:
+                results.append({"path": path, "status": "invalid"})
+                continue
+            status = "need"
+            row = self.db.one("SELECT sha256 FROM files WHERE device_id=? AND path=?", (dev["id"], path))
+            if row and row["sha256"] == sha:
+                status = "have"
+            elif self.db.one("SELECT 1 FROM transcodes WHERE device_id=? AND out_sha256=? AND path=?",
+                             (dev["id"], sha, path)):
+                status = "have"  # the phone holds our downscaled copy; the original is backed up
+            elif category not in SNAPSHOT_CATEGORIES and not row:
+                other = self.db.one("SELECT * FROM files WHERE device_id=? AND sha256=? LIMIT 1", (dev["id"], sha))
+                if not other and others:
+                    # restored from another phone's backup: the PC already has these bytes
+                    other = self.db.one(f"SELECT * FROM files WHERE device_id IN ({','.join('?' * len(others))}) "
+                                        "AND sha256=? LIMIT 1", (*others, sha))
+                if other and self._link_duplicate(dev, dict(other), path, category, f):
+                    status = "have"
+                elif category == "videos" and others and self._link_restored_small_copy(dev, others, sha, path, f):
+                    status = "have"
+            if status == "have":
+                self.db.execute("UPDATE files SET last_seen=?, deleted_on_device=0 WHERE device_id=? AND path=?",
+                                (now, dev["id"], path))
+            results.append({"path": path, "status": status})
+        return {"results": results}
+
+    def _link_duplicate(self, dev: dict, other: dict, path: str, category: str, meta: dict) -> bool:
+        """The same content is already backed up under another path (file was
+        moved or copied on the phone): hard-link it instead of re-uploading."""
+        try:
+            src = self.storage.abs_path(other["location_id"], other["rel_path"])
+            rel = device_relative_path(dev["folder"], category, path)
+            dst = self.storage.abs_path(other["location_id"], rel)
+            if not src.exists():
+                return False
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if dst.exists():
+                return False
+            try:
+                os.link(src, dst)
+            except OSError:
+                import shutil
+                shutil.copy2(src, dst)
+        except (OSError, StorageError):
+            return False
+        now = time.time()
+        self.db.execute(
+            "INSERT OR REPLACE INTO files(device_id, path, category, size, mtime, sha256, location_id, rel_path, "
+            "backed_up_at, last_seen, deleted_on_device, mirrored) VALUES (?,?,?,?,?,?,?,?,?,?,0,0)",
+            (dev["id"], path, category, other["size"], float(meta.get("mtime") or other["mtime"]), other["sha256"],
+             other["location_id"], rel, now, now))
+        return True
+
+    def _link_restored_small_copy(self, dev: dict, others: list, sha: str, path: str, meta: dict) -> bool:
+        """The phone holds the phone-sized copy of a video restored from another phone's backup:
+        file the original under this phone too, and remember that the phone already has the small copy."""
+        t = self.db.one(f"SELECT * FROM transcodes WHERE device_id IN ({','.join('?' * len(others))}) "
+                        "AND out_sha256=? LIMIT 1", (*others, sha))
+        if not t:
+            return False
+        orig = self.db.one("SELECT * FROM files WHERE device_id=? AND sha256=? LIMIT 1", (t["device_id"], t["orig_sha256"]))
+        if not orig or not self._link_duplicate(dev, dict(orig), path, "videos", meta):
+            return False
+        now = time.time()
+        self.db.execute(
+            "INSERT OR REPLACE INTO transcodes(device_id, orig_sha256, path, state, location_id, out_rel, out_sha256, "
+            "out_size, orig_size, encoder, progress, created, updated) VALUES (?,?,?,'delivered',?,?,?,?,?,?,1,?,?)",
+            (dev["id"], t["orig_sha256"], path, t["location_id"], t["out_rel"], t["out_sha256"], t["out_size"],
+             t["orig_size"], t["encoder"], now, now))
+        return True
+
+    def mark_deleted(self, dev: dict, paths: list) -> dict:
+        n = 0
+        for p in paths[:20000]:
+            n += self.db.execute("UPDATE files SET deleted_on_device=1 WHERE device_id=? AND path=?",
+                                 (dev["id"], str(p))).rowcount
+        return {"marked": n}
+
+    # ================================================================= uploads
+    def create_upload(self, dev: dict, body: dict) -> dict:
+        path = str(body.get("path", ""))
+        category = str(body.get("category", ""))
+        sha = str(body.get("sha256", "")).lower()
+        try:
+            size = int(body.get("size"))
+            mtime = float(body.get("mtime", time.time()))
+            phone_path_parts(path)
+        except (TypeError, ValueError, StorageError):
+            raise ApiError(400, "bad_request", "invalid path/size/mtime") from None
+        if category not in CATEGORIES or not _SHA_RE.match(sha) or size < 0:
+            raise ApiError(400, "bad_request", "invalid category or sha256")
+        existing = self.db.one("SELECT * FROM uploads WHERE device_id=? AND sha256=? AND path=?",
+                               (dev["id"], sha, path))
+        if existing:
+            try:
+                part = self.storage.abs_path(existing["location_id"], existing["rel_part"])
+                return {"id": existing["id"], "offset": part.stat().st_size if part.exists() else 0}
+            except StorageError:
+                self._drop_upload(existing)
+        try:
+            loc = self.storage.choose(category, size)
+        except StorageError as e:
+            self.events.log(str(e), "error", dev["id"])
+            raise ApiError(507, "storage_unavailable", str(e)) from None
+        uid = secrets.token_urlsafe(12)
+        rel_part = f"{dev['folder']}/.incoming/{uid}.part"
+        part = self.storage.abs_path(loc, rel_part)
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.touch()
+        now = time.time()
+        self.db.execute("INSERT INTO uploads(id, device_id, path, category, size, mtime, sha256, location_id, "
+                        "rel_part, created, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (uid, dev["id"], path, category, size, mtime, sha, loc, rel_part, now, now))
+        self._session_progress(dev["id"], current=path)
+        return {"id": uid, "offset": 0}
+
+    def get_upload(self, dev: dict, uid: str) -> dict:
+        row = self.db.one("SELECT * FROM uploads WHERE id=? AND device_id=?", (uid, dev["id"]))
+        if not row:
+            raise ApiError(404, "unknown_upload")
+        return dict(row)
+
+    def upload_part_path(self, up: dict) -> Path:
+        try:
+            return self.storage.abs_path(up["location_id"], up["rel_part"])
+        except StorageError as e:
+            raise ApiError(507, "storage_unavailable", str(e)) from None
+
+    def upload_lock(self, uid: str) -> threading.Lock:
+        return self._lock_for(self._upload_locks, uid)
+
+    def write_upload(self, dev: dict, up: dict, offset: int, length: int, stream) -> int:
+        """Append `length` bytes from `stream` at `offset`.  Returns the new size.
+        Raises ApiError(409) if offset does not match what we already have."""
+        part = self.upload_part_path(up)
+        current = part.stat().st_size if part.exists() else 0
+        if offset != current:
+            raise ApiError(409, "offset_mismatch", "resume from the given offset", offset=current)
+        if offset + length > up["size"]:
+            raise ApiError(400, "too_large", "more data than announced")
+        hasher = self._hashers.get(up["id"])
+        if offset == 0:
+            hasher = (hashlib.sha256(), 0)
+        if hasher and hasher[1] != offset:
+            hasher = None  # resumed after a restart: re-hash on completion
+        h = hasher[0] if hasher else None
+        remaining = length
+        with open(part, "ab") as f:
+            while remaining > 0:
+                chunk = stream.read(min(1 << 20, remaining))
+                if not chunk:
+                    break
+                f.write(chunk)
+                if h is not None:
+                    h.update(chunk)
+                remaining -= len(chunk)
+                self._session_progress(dev["id"], add_bytes=len(chunk))
+        new_size = offset + (length - remaining)
+        if h is not None:
+            self._hashers[up["id"]] = (h, new_size)
+        else:
+            self._hashers.pop(up["id"], None)
+        self.db.execute("UPDATE uploads SET updated=? WHERE id=?", (time.time(), up["id"]))
+        if remaining:
+            raise ConnectionError("client disconnected during upload")
+        return new_size
+
+    def complete_upload(self, dev: dict, uid: str) -> dict:
+        with self.upload_lock(uid):
+            up = self.get_upload(dev, uid)
+            part = self.upload_part_path(up)
+            size = part.stat().st_size if part.exists() else 0
+            if size != up["size"]:
+                raise ApiError(409, "incomplete", "upload is not complete", offset=size)
+            hasher = self._hashers.pop(uid, None)
+            digest = hasher[0].hexdigest() if hasher and hasher[1] == size else sha256_file(part)
+            if digest != up["sha256"]:
+                self._drop_upload(up)
+                self.events.log(f"Checksum mismatch for {up['path']} - the phone will send it again",
+                                "warning", dev["id"])
+                raise ApiError(422, "hash_mismatch", "data corrupted in transfer, upload again")
+            with open(part, "rb+") as f:
+                os.fsync(f.fileno())
+            with self._lock_for(self._device_locks, dev["id"]):
+                result = self._store(dev, up, part)
+        self._upload_locks.pop(uid, None)
+        return result
+
+    def _store(self, dev: dict, up: dict, part: Path) -> dict:
+        now = time.time()
+        category, path, sha = up["category"], up["path"], up["sha256"]
+        snapshot = category in SNAPSHOT_CATEGORIES
+        old = self.db.one("SELECT * FROM files WHERE device_id=? AND path=?", (dev["id"], path))
+        if old and old["sha256"] == sha:
+            part.unlink(missing_ok=True)
+            self.db.execute("DELETE FROM uploads WHERE id=?", (up["id"],))
+            self.db.execute("UPDATE files SET last_seen=?, deleted_on_device=0 WHERE device_id=? AND path=?",
+                            (now, dev["id"], path))
+            return {"status": "stored", "duplicate": True, "transcode": False}
+
+        rel = device_relative_path(dev["folder"], category, path, snapshot_ts=now if snapshot else None)
+        root = self.storage.root(up["location_id"])
+        final = root / rel
+        if old:
+            self._archive_old_version(dev, dict(old), snapshot, now)
+        if final.exists():  # an untracked file is in the way: never overwrite it
+            stem, ext = os.path.splitext(rel)
+            i = 1
+            while (root / f"{stem}~{i}{ext}").exists():
+                i += 1
+            rel = f"{stem}~{i}{ext}"
+            final = root / rel
+        final.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(part, final)
+        try:
+            os.utime(final, (up["mtime"], up["mtime"]))
+        except OSError:
+            pass
+        self.db.execute(
+            "INSERT OR REPLACE INTO files(device_id, path, category, size, mtime, sha256, location_id, rel_path, "
+            "backed_up_at, last_seen, deleted_on_device, mirrored) VALUES (?,?,?,?,?,?,?,?,?,?,0,0)",
+            (dev["id"], path, category, up["size"], up["mtime"], sha, up["location_id"], rel, now, now))
+        self.db.execute("DELETE FROM uploads WHERE id=?", (up["id"],))
+        self._session_progress(dev["id"], add_files=1)
+        transcode = False
+        tc = self.config.transcode()
+        if category == "videos" and tc.get("enabled") and dev.get("wants_transcodes", 1):
+            self.transcoder.enqueue(dev["id"], sha, path, up["size"])
+            transcode = True
+        if self.config.get("mirror_location"):
+            self.mirror.wake.set()
+        return {"status": "stored", "duplicate": False, "transcode": transcode}
+
+    def _archive_old_version(self, dev: dict, old: dict, snapshot: bool, now: float) -> None:
+        if snapshot:
+            # snapshots already have unique, timestamped names: just keep the file
+            new_rel = old["rel_path"]
+        else:
+            try:
+                root = self.storage.root(old["location_id"])
+            except StorageError:
+                return
+            src = root / old["rel_path"]
+            if not src.exists():
+                return
+            if not self.config.get("keep_versions", True):
+                src.unlink(missing_ok=True)
+                return
+            stem, ext = os.path.splitext(old["rel_path"])
+            device_part, _, rest = stem.partition("/")
+            stamp = time.strftime("%Y-%m-%d %H-%M-%S", time.localtime(old["backed_up_at"]))
+            new_rel = f"{device_part}/.versions/{rest} ({stamp}){ext}"
+            dst = root / new_rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(src, dst)
+        self.db.execute("INSERT INTO versions(device_id, path, sha256, size, location_id, rel_path, archived_at) "
+                        "VALUES (?,?,?,?,?,?,?)", (dev["id"], old["path"], old["sha256"], old["size"],
+                                                   old["location_id"], new_rel, now))
+
+    def _drop_upload(self, up) -> None:
+        try:
+            self.storage.abs_path(up["location_id"], up["rel_part"]).unlink(missing_ok=True)
+        except (OSError, StorageError):
+            pass
+        self.db.execute("DELETE FROM uploads WHERE id=?", (up["id"],))
+        self._hashers.pop(up["id"], None)
+
+    # ============================================================== transcodes
+    def transcodes_for(self, dev: dict) -> dict:
+        pending = self.db.one("SELECT COUNT(*) AS n FROM transcodes t WHERE device_id=? AND state IN "
+                              "('queued','running')", (dev["id"],))["n"]
+        items = [
+            {"orig_sha256": r["orig_sha256"], "path": r["path"], "out_sha256": r["out_sha256"],
+             "out_size": r["out_size"], "orig_size": r["orig_size"]}
+            for r in self.db.query("SELECT * FROM transcodes WHERE device_id=? AND state='done' ORDER BY updated",
+                                   (dev["id"],))
+        ]
+        return {"pending": pending if self.config.transcode().get("enabled") else 0, "items": items}
+
+    def transcode_job(self, dev: dict, sha: str) -> dict:
+        row = self.db.one("SELECT * FROM transcodes WHERE device_id=? AND orig_sha256=?", (dev["id"], sha))
+        if not row:
+            raise ApiError(404, "unknown_transcode")
+        return dict(row)
+
+    def transcode_output(self, dev: dict, sha: str) -> Path:
+        job = self.transcode_job(dev, sha)
+        if job["state"] != "done":
+            raise ApiError(409, "not_ready")
+        try:
+            return self.storage.abs_path(job["location_id"], job["out_rel"])
+        except StorageError as e:
+            raise ApiError(507, "storage_unavailable", str(e)) from None
+
+    def transcode_finished(self, dev: dict, sha: str, replaced: bool) -> dict:
+        job = self.transcode_job(dev, sha)
+        keep = replaced and self.config.transcode().get("keep_small_copies", True)
+        if job.get("out_rel") and job.get("location_id") and not keep:
+            try:
+                self.storage.abs_path(job["location_id"], job["out_rel"]).unlink(missing_ok=True)
+            except StorageError:
+                pass
+        state = "delivered" if replaced else "discarded"
+        self.db.execute("UPDATE transcodes SET state=?, updated=? WHERE device_id=? AND orig_sha256=?",
+                        (state, time.time(), dev["id"], sha))
+        if replaced:
+            saved = (job["orig_size"] or 0) - (job["out_size"] or 0)
+            self.events.log(f"Phone now keeps the small version of {Path(job['path']).name} "
+                            f"(freed {saved / 1e6:.0f} MB on the phone)", device_id=dev["id"])
+        return {"ok": True}
+
+    # ================================================================= restore
+    def restore_source_ids(self, dev: dict) -> list[str]:
+        """Backups this phone may restore: its own, and every phone's if the PC allowed it."""
+        row = self.db.one("SELECT restore_access FROM devices WHERE id=?", (dev["id"],))
+        if row and row["restore_access"]:
+            return [r["id"] for r in self.db.query("SELECT id FROM devices ORDER BY paired_at")]
+        return [dev["id"]]
+
+    def _restore_source(self, dev: dict, source_id: str) -> dict:
+        src = self.db.one("SELECT * FROM devices WHERE id=?", (source_id,))
+        if not src:
+            raise ApiError(404, "unknown_device", "That backup no longer exists on the PC.")
+        if source_id not in self.restore_source_ids(dev):
+            raise ApiError(403, "restore_not_allowed",
+                           f"Restoring '{src['name']}' is not allowed for this phone. On the PC, open "
+                           f"Phones and allow “{dev['name']}” to restore other phones' backups.")
+        return dict(src)
+
+    def restore_sources(self, dev: dict) -> dict:
+        allowed = set(self.restore_source_ids(dev))
+        out = []
+        for d in self.db.query("SELECT * FROM devices ORDER BY paired_at"):
+            item = {"id": d["id"], "name": d["name"], "model": d["model"], "os": d["os"],
+                    "last_backup": d["last_backup_finished"], "this_phone": d["id"] == dev["id"],
+                    "allowed": d["id"] in allowed, "categories": {}}
+            if item["allowed"]:
+                # deleted_*: backed up, then deleted on that phone (e.g. to free up space)
+                for r in self.db.query(
+                        "SELECT category, SUM(deleted_on_device=0) AS n, COALESCE(SUM(CASE WHEN deleted_on_device=0 "
+                        "THEN size END),0) AS bytes, SUM(deleted_on_device=1) AS dn, COALESCE(SUM(CASE WHEN "
+                        "deleted_on_device=1 THEN size END),0) AS dbytes FROM files WHERE device_id=? GROUP BY category",
+                        (d["id"],)):
+                    item["categories"][r["category"]] = {"files": r["n"], "bytes": r["bytes"],
+                                                         "deleted_files": r["dn"], "deleted_bytes": r["dbytes"]}
+                item["small_video_bytes"] = self.db.one(
+                    "SELECT COALESCE(SUM(t.out_size),0) AS b FROM transcodes t JOIN files f ON f.device_id=t.device_id "
+                    "AND f.sha256=t.orig_sha256 WHERE t.device_id=? AND t.state IN ('done','delivered') "
+                    "AND t.out_rel IS NOT NULL AND f.deleted_on_device=0", (d["id"],))["b"]
+            out.append(item)
+        return {"sources": out, "restore_access": len(allowed) > 1 or allowed != {dev["id"]}}
+
+    def restore_manifest(self, dev: dict, source_id: str, categories: list[str], after: str = "",
+                         limit: int = 2000, include_deleted: bool = False) -> dict:
+        """One page of the files a phone can restore from `source_id`'s backup (sorted by path).
+        Files deleted on that phone since they were backed up are left out unless include_deleted."""
+        src = self._restore_source(dev, source_id)
+        cats = [c for c in categories if c in CATEGORIES] or list(CATEGORIES)
+        limit = max(1, min(int(limit), 5000))
+        if not after:
+            whose = "its own" if src["id"] == dev["id"] else f"{src['name']}'s"
+            self.events.log(f"'{dev['name']}' is restoring {whose} backup", device_id=dev["id"])
+        rows = self.db.query(
+            f"SELECT f.path, f.category, f.size, f.mtime, f.sha256, t.out_sha256, t.out_size, t.location_id AS t_loc, "
+            f"t.out_rel FROM files f LEFT JOIN transcodes t ON t.device_id=f.device_id AND t.orig_sha256=f.sha256 "
+            f"AND t.state IN ('done','delivered') "
+            f"WHERE f.device_id=? AND (f.deleted_on_device=0 OR ?) AND f.path > ? "
+            f"AND f.category IN ({','.join('?' * len(cats))}) ORDER BY f.path LIMIT ?",
+            (src["id"], int(bool(include_deleted)), after, *cats, limit + 1))
+        more = len(rows) > limit
+        items = []
+        for r in rows[:limit]:
+            item = {"path": r["path"], "category": r["category"], "size": r["size"], "mtime": r["mtime"],
+                    "sha256": r["sha256"], "small": None}
+            if r["out_sha256"]:
+                # "available": the PC still has the phone-sized copy.  Even when it doesn't, the phone
+                # can tell that a file it has is that copy (and needn't download the original).
+                try:
+                    have = bool(r["out_rel"]) and self.storage.abs_path(r["t_loc"], r["out_rel"]).exists()
+                except StorageError:
+                    have = False
+                item["small"] = {"sha256": r["out_sha256"], "size": r["out_size"], "available": have}
+            items.append(item)
+        return {"items": items, "next": items[-1]["path"] if more else None}
+
+    def restore_file(self, dev: dict, source_id: str, path: str, small: bool) -> Path:
+        src = self._restore_source(dev, source_id)
+        row = self.db.one("SELECT * FROM files WHERE device_id=? AND path=?", (src["id"], path))
+        if not row:
+            raise ApiError(404, "unknown_file")
+        try:
+            if small:
+                t = self.db.one("SELECT * FROM transcodes WHERE device_id=? AND orig_sha256=? AND "
+                                "state IN ('done','delivered') AND out_rel IS NOT NULL", (src["id"], row["sha256"]))
+                if not t:
+                    raise ApiError(404, "no_small_copy")
+                return self.storage.abs_path(t["location_id"], t["out_rel"])
+            return self.storage.abs_path(row["location_id"], row["rel_path"])
+        except StorageError as e:
+            raise ApiError(507, "storage_unavailable", str(e)) from None
+
+    # ================================================================== status
+    def device_status(self, dev: dict) -> dict:
+        s = self.db.one("SELECT COUNT(*) AS n, COALESCE(SUM(size),0) AS bytes FROM files WHERE device_id=?",
+                        (dev["id"],))
+        return {"server": self.hello(), "device": {"id": dev["id"], "name": dev["name"]},
+                "files": s["n"], "bytes": s["bytes"], "last_backup": dev.get("last_backup_finished"),
+                "locations": [{"label": l["label"], "online": l["online"], "free": l["free"]}
+                              for l in self.storage.all_status()]}

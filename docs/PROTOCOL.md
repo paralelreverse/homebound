@@ -1,0 +1,96 @@
+# Homebound protocol (v1)
+
+All traffic is HTTPS (TLS 1.2+, TLS 1.3 when the phone supports it) on TCP port **47800**.
+The PC uses a self-signed RSA-2048 certificate generated on first start. The phone never
+trusts a certificate authority: it pins the certificate's SHA-256 fingerprint that it got
+from the pairing QR code, so nobody else on the network can impersonate the PC or read
+the traffic.
+
+## Discovery (UDP 47801)
+
+The phone first tries the last address that worked and the addresses in the QR code.
+If none answers, it broadcasts on the LAN:
+
+```json
+{"t": "homebound-discover", "server_id": "<id>"}
+```
+
+The PC answers (unicast) with `{"t": "homebound-here", "server_id", "name", "port"}`.
+The phone then connects with TLS; a spoofed answer fails the certificate pin.
+
+## Pairing
+
+The PC shows a QR code containing:
+
+```
+homebound://pair?v=1&id=<server id>&n=<PC name>&h=<ip>,<ip>&p=47800&dp=47801&fp=<sha256 of cert>&t=<one-time token>
+```
+
+`POST /api/v1/pair {token, device_name, model, os}` → `{device_id, device_key, server_id, server_name}`.
+The token is single-use and expires after 10 minutes. The PC stores only `sha256(device_key)`.
+A token made "for a new phone" (`pair --restore`, or the checkbox on the PC) also gives the phone
+restore access (see [Restore](#restore)).
+All other calls send `Authorization: Bearer <device_id>.<device_key>`.
+
+## Backup session
+
+| Call | Purpose |
+|---|---|
+| `GET /api/v1/hello` | identity check (no auth) |
+| `POST /api/v1/session/start {replace_videos, manual}` | starts a run; tells the PC whether to make phone-sized video copies and whether the user pressed "Back up now" |
+| `POST /api/v1/files/check {files:[{path, sha256, size, category}]}` | → `{results:[{path, status: have/need/invalid}]}` (≤ 2000 per call) |
+| `POST /api/v1/uploads {path, category, size, mtime, sha256}` | → `{id, offset}`; an unfinished upload of the same file resumes |
+| `PUT /api/v1/uploads/<id>` + `X-Upload-Offset` | append bytes; wrong offset → `409 {offset}` |
+| `GET /api/v1/uploads/<id>` | → `{offset}` (resume after a dropped connection) |
+| `POST /api/v1/uploads/<id>/complete` | PC verifies SHA-256, fsyncs, files it; `422` if corrupted |
+| `POST /api/v1/files/deleted {paths}` | marks files gone from the phone (the PC keeps them) |
+| `GET /api/v1/transcodes` | → `{pending, items:[{orig_sha256, path, out_sha256, out_size, orig_size}]}` |
+| `GET /api/v1/transcodes/<sha>/download` | the small copy; supports `Range: bytes=N-` |
+| `POST /api/v1/transcodes/<sha>/replaced` | phone swapped its copy; the PC keeps the small copy for restores (`transcode.keep_small_copies`, default on) or deletes it |
+| `POST /api/v1/transcodes/<sha>/discard` | phone no longer has that video unchanged |
+| `POST /api/v1/session/finish {status, stats}` | records the "last backup" time and stats |
+
+### Paths and categories
+
+Phone paths are `<volume>/<path>`: `primary/DCIM/Camera/a.jpg`, `sd-1234-ABCD/Music/b.mp3`,
+`exports/sms.xml`, `apps/<package>/base.apk`.
+Categories: `photos videos music files messages calls contacts calendar apps`.
+
+### How "only new files" works
+
+1. The phone keeps a local index `(path, size, mtime) → sha256`. Unchanged files are skipped
+   without reading them.
+2. New/changed files are hashed and sent to `files/check`. The PC answers `have` when it already
+   has that content at that path, when it is the PC's own downscaled copy of a video, or when the
+   same content exists under another path (moved file: the PC hard-links it, no upload).
+3. Only `need` files are uploaded. If the phone's index is lost (reinstall), step 2 still prevents
+   re-uploading anything.
+4. On a phone with restore access, `have` also covers content from the backups it may restore: a
+   restored file is hard-linked from the old phone's backup, and a restored 1080p copy is recognised
+   as the small copy of the old phone's 4K original (filed with its original, never transcoded again).
+
+## Restore
+
+A phone may always restore its own backup. Other phones' backups need **restore access**, granted
+on the PC (pairing "for a new phone", the *Restore others* switch, `homebound allow-restore`).
+Otherwise these calls answer `403 restore_not_allowed`.
+
+| Call | Purpose |
+|---|---|
+| `GET /api/v1/restore/sources` | → `{restore_access, sources:[{id, name, model, os, last_backup, this_phone, allowed, categories:{<cat>:{files, bytes, deleted_files, deleted_bytes}}, small_video_bytes}]}`; `categories` is empty for sources that aren't allowed |
+| `GET /api/v1/restore/<source>/manifest?categories=photos,videos&after=<path>&limit=2000&deleted=1` | one page, sorted by path: `{items:[{path, category, size, mtime, sha256, small:{sha256, size, available}\|null}], next: <path>\|null}`; pass `next` as `after` for the following page. `deleted=1` includes files deleted on that phone after they were backed up |
+| `GET /api/v1/restore/<source>/file?path=<phone path>[&small=1]` | the file (or its 1080p copy); supports `Range: bytes=N-`; `404 no_small_copy`, `507` if its drive is unplugged |
+
+`small` describes the PC's 1080p copy of a video. `available: false` means the PC no longer has the
+copy (it was deleted after delivery), but the phone can still use the checksum to recognise that a
+video it already has is that copy.
+
+The phone checks every file against `sha256` before moving it into place, and adds it to its local
+index, so the next backup only sends `files/check`.
+
+## Admin page (optional, TCP 47802)
+
+`homebound serve --web` (and the TrueNAS image) also serves a browser page over HTTPS with the same
+certificate. It uses HTTP Basic auth (user `admin`, PBKDF2-SHA256 password hash in the config,
+1-second delay after a wrong password). Every `POST` must carry `X-Homebound: 1`, which a
+cross-site form can't send. Phones never use this port.

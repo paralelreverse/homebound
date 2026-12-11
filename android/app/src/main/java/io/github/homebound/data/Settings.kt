@@ -1,0 +1,92 @@
+package io.github.homebound.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+
+/** Backup categories. Keys match the PC side. */
+enum class Category(val key: String, val label: String, val defaultOn: Boolean) {
+    PHOTOS("photos", "Photos", true),
+    VIDEOS("videos", "Videos", true),
+    MUSIC("music", "Music & audio", true),
+    FILES("files", "Documents & other files", true),
+    MESSAGES("messages", "SMS & MMS", true),
+    CALLS("calls", "Call log", true),
+    CONTACTS("contacts", "Contacts", true),
+    CALENDAR("calendar", "Calendar", true),
+    APPS("apps", "Apps (APK files)", false);
+
+    companion object {
+        fun of(key: String) = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** Pairing data and user preferences. */
+class Settings(context: Context) {
+    private val p: SharedPreferences = context.getSharedPreferences("homebound", Context.MODE_PRIVATE)
+
+    // ---------------------------------------------------------------- pairing
+    val isPaired get() = deviceId.isNotEmpty() && deviceKey.isNotEmpty() && fingerprint.isNotEmpty()
+    val serverId: String get() = p.getString("server_id", "")!!
+    val serverName: String get() = p.getString("server_name", "")!!
+    val fingerprint: String get() = p.getString("fingerprint", "")!!
+    val deviceId: String get() = p.getString("device_id", "")!!
+    val deviceKey: String get() = p.getString("device_key", "")!!
+    val pairedHosts: List<String> get() = p.getString("hosts", "")!!.split(',').filter { it.isNotBlank() }
+    val port: Int get() = p.getInt("port", 47800)
+    val discoveryPort: Int get() = p.getInt("discovery_port", 47801)
+    var lastHost: String
+        get() = p.getString("last_host", "")!!
+        set(v) = p.edit { putString("last_host", v) }
+
+    fun savePairing(
+        serverId: String, serverName: String, fingerprint: String, deviceId: String, deviceKey: String,
+        hosts: List<String>, port: Int, discoveryPort: Int, host: String,
+    ) = p.edit {
+        putString("server_id", serverId); putString("server_name", serverName)
+        putString("fingerprint", fingerprint.lowercase()); putString("device_id", deviceId)
+        putString("device_key", deviceKey); putString("hosts", hosts.joinToString(","))
+        putInt("port", port); putInt("discovery_port", discoveryPort); putString("last_host", host)
+    }
+
+    fun unpair() = p.edit {
+        listOf("server_id", "server_name", "fingerprint", "device_id", "device_key", "hosts", "last_host",
+            "last_backup", "last_result").forEach { remove(it) }
+    }
+
+    // ------------------------------------------------------------ preferences
+    fun isEnabled(c: Category) = p.getBoolean("cat_${c.key}", c.defaultOn)
+    fun setEnabled(c: Category, on: Boolean) = p.edit { putBoolean("cat_${c.key}", on) }
+
+    var autoBackup: Boolean
+        get() = p.getBoolean("auto_backup", true)
+        set(v) = p.edit { putBoolean("auto_backup", v) }
+    var onlyWhileCharging: Boolean
+        get() = p.getBoolean("only_charging", false)
+        set(v) = p.edit { putBoolean("only_charging", v) }
+    var replaceVideos: Boolean
+        get() = p.getBoolean("replace_videos", true)
+        set(v) = p.edit { putBoolean("replace_videos", v) }
+    /** Keep full-quality originals on the phone for this many days before swapping in the small copy. */
+    var replaceAfterDays: Int
+        get() = p.getInt("replace_after_days", 0)
+        set(v) = p.edit { putInt("replace_after_days", v) }
+    var includeHidden: Boolean
+        get() = p.getBoolean("include_hidden", false)
+        set(v) = p.edit { putBoolean("include_hidden", v) }
+
+    // ------------------------------------------------------------------ state
+    /** Id of the Wi-Fi connection the trigger last saw; a different id means the phone (re)joined Wi-Fi. */
+    var lastWifiNetwork: String
+        get() = p.getString("last_wifi_network", "")!!
+        set(v) = p.edit { putString("last_wifi_network", v) }
+    var lastBackup: Long
+        get() = p.getLong("last_backup", 0)
+        set(v) = p.edit { putLong("last_backup", v) }
+    var lastResult: String
+        get() = p.getString("last_result", "")!!
+        set(v) = p.edit { putString("last_result", v) }
+    var lastAttempt: Long
+        get() = p.getLong("last_attempt", 0)
+        set(v) = p.edit { putLong("last_attempt", v) }
+}

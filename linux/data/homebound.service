@@ -1,0 +1,15 @@
+# Headless server as a systemd *user* service (for installs without the desktop app):
+#   mkdir -p ~/.config/systemd/user && cp homebound.service ~/.config/systemd/user/
+#   systemctl --user enable --now homebound
+#   loginctl enable-linger $USER      # keep running when you're logged out
+[Unit]
+Description=Homebound phone backup server
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/homebound serve
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

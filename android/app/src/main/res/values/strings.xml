@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Homebound</string>
+    <string name="channel_progress">Backup progress</string>
+    <string name="channel_results">Backup results</string>
+</resources>

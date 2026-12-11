@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.homebound.Homebound</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Homebound</name>
+  <summary>Back up your phone when you come home</summary>
+  <developer id="io.github.homebound">
+    <name>Homebound contributors</name>
+  </developer>
+  <description>
+    <p>
+      Pair your Android phone once. Every time it joins your home Wi-Fi it backs up
+      everything new to this PC over an encrypted connection: photos, videos, music,
+      documents, SMS and MMS, call log, contacts, calendars and apps.
+    </p>
+    <ul>
+      <li>Only new and changed files are transferred; interrupted transfers resume</li>
+      <li>Store backups on several hard drives and choose which drive gets what</li>
+      <li>Optional mirror drive keeps a second copy of everything</li>
+      <li>4K videos stay in full quality on your drives while your GPU (VA-API or NVENC)
+        makes a 1080p copy that replaces the original on the phone to free space</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.homebound.Homebound.desktop</launchable>
+  <provides>
+    <binary>homebound</binary>
+  </provides>
+  <url type="homepage">https://github.com/homebound/homebound</url>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <categories>
+    <category>Utility</category>
+    <category>Archiving</category>
+  </categories>
+  <releases>
+    <release version="1.1.0" date="2026-12-10">
+      <description>
+        <p>Restore a phone's backup onto a new phone from the app, keep the 1080p video copies for that, and an optional browser admin page (also used by the TrueNAS app).</p>
+      </description>
+    </release>
+    <release version="1.0.0" date="2026-12-10">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,108 @@
+# Flatpak manifest for Homebound.
+#
+#   flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50
+#   flatpak-builder --user --install --force-clean build-dir io.github.homebound.Homebound.yml
+#   flatpak run io.github.homebound.Homebound
+#
+app-id: io.github.homebound.Homebound
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: homebound
+
+finish-args:
+  - --share=network          # receive backups over the LAN
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # GPU video encoding: /dev/dri for VA-API (AMD/Intel) and /dev/nvidia* for NVENC.
+  - --device=all
+  # Where backup drives are usually mounted.  For other mount points run e.g.
+  #   flatpak override --user --filesystem=/srv/backup io.github.homebound.Homebound
+  - --filesystem=/media
+  - --filesystem=/run/media
+  - --filesystem=/mnt
+  - --filesystem=home
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - /share/doc
+  - '*.a'
+  - '*.la'
+
+modules:
+  # QR codes for pairing (pure Python, no dependencies)
+  - name: python3-segno
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}"
+        --prefix=${FLATPAK_DEST} segno --no-build-isolation
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/d6/02/12c73fd423eb9577b97fc1924966b929eff7074ae6b2e15dd3d30cb9e4ae/segno-1.6.6-py3-none-any.whl
+        sha256: 28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7
+
+  # NVIDIA NVENC/NVDEC headers (the driver libraries come from the host's
+  # org.freedesktop.Platform.GL.nvidia extension at runtime).  Needs driver >= 530.
+  - name: nv-codec-headers
+    no-autogen: true
+    make-install-args:
+      - PREFIX=/app
+    cleanup:
+      - '*'
+    sources:
+      - type: archive
+        url: https://github.com/FFmpeg/nv-codec-headers/releases/download/n12.1.14.0/nv-codec-headers-12.1.14.0.tar.gz
+        sha256: 62b30ab37e4e9be0d0c5b37b8fee4b094e38e570984d56e1135a6b6c2c164c9f
+
+  # CPU fallback encoder
+  - name: x264
+    config-opts:
+      - --enable-shared
+      - --enable-pic
+      - --disable-cli
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/x264.git
+        commit: b35605ace3ddf7c1a5d67a2eb553f034aef41d55
+
+  - name: ffmpeg
+    config-opts:
+      - --enable-gpl
+      - --enable-shared
+      - --disable-static
+      - --disable-doc
+      - --disable-debug
+      - --disable-ffplay
+      - --enable-libx264
+      - --enable-libdrm
+      - --enable-vaapi
+      - --enable-ffnvcodec
+      - --enable-nvenc
+      - --enable-nvdec
+      - --enable-cuvid
+    cleanup:
+      - /share/ffmpeg
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+        sha256: 8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+
+  - name: homebound
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 bin/homebound-flatpak /app/bin/homebound
+      - mkdir -p /app/share/homebound
+      - cp -r homebound /app/share/homebound/
+      - install -Dm644 data/io.github.homebound.Homebound.desktop -t /app/share/applications
+      - install -Dm644 data/io.github.homebound.Homebound.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 data/io.github.homebound.Homebound.svg -t /app/share/icons/hicolor/scalable/apps
+    sources:
+      - type: dir
+        path: .
+        skip:
+          - build-dir
+          - .flatpak-builder
+          - tests

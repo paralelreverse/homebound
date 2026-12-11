@@ -1,0 +1,4 @@
+#!/bin/sh
+# Launcher installed as /app/bin/homebound inside the Flatpak.
+export PYTHONPATH="/app/share/homebound${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m homebound "$@"

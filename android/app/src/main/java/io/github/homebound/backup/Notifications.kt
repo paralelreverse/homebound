@@ -1,0 +1,80 @@
+package io.github.homebound.backup
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.work.ForegroundInfo
+import io.github.homebound.MainActivity
+import io.github.homebound.R
+import io.github.homebound.util.Permissions
+
+class Notifications(private val ctx: Context) {
+    companion object {
+        const val CHANNEL_PROGRESS = "progress"
+        const val CHANNEL_RESULTS = "results"
+        const val ID_PROGRESS = 1
+        const val ID_RESULT = 2
+
+        fun createChannels(ctx: Context) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_PROGRESS, ctx.getString(R.string.channel_progress),
+                NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_RESULTS, ctx.getString(R.string.channel_results),
+                NotificationManager.IMPORTANCE_DEFAULT))
+        }
+    }
+
+    private fun openApp(): PendingIntent = PendingIntent.getActivity(
+        ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    fun progress(p: Progress): Notification {
+        val b = NotificationCompat.Builder(ctx, CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(p.phase)
+            .setContentText(
+                if (p.total > 0) "${p.done} of ${p.total} · ${formatBytes(p.bytesDone)} of ${formatBytes(p.bytesTotal)}"
+                else p.detail)
+            .setSubText(if (p.total > 0) p.detail else null)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(openApp())
+        when {
+            p.bytesTotal > 0 -> b.setProgress(1000, (p.bytesDone * 1000 / p.bytesTotal).toInt().coerceIn(0, 1000), false)
+            else -> b.setProgress(0, 0, true)
+        }
+        return b.build()
+    }
+
+    fun foregroundInfo(p: Progress): ForegroundInfo =
+        if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(ID_PROGRESS, progress(p), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else ForegroundInfo(ID_PROGRESS, progress(p))
+
+    @SuppressLint("MissingPermission")
+    fun update(p: Progress) {
+        if (Permissions.hasNotifications(ctx)) NotificationManagerCompat.from(ctx).notify(ID_PROGRESS, progress(p))
+    }
+
+    @SuppressLint("MissingPermission")
+    fun result(title: String, text: String) {
+        if (!Permissions.hasNotifications(ctx)) return
+        val n = NotificationCompat.Builder(ctx, CHANNEL_RESULTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(openApp())
+            .build()
+        NotificationManagerCompat.from(ctx).notify(ID_RESULT, n)
+    }
+}

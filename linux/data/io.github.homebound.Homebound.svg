@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3d8ff0"/>
+      <stop offset="1" stop-color="#1a5fb4"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="12" width="112" height="108" rx="22" fill="#1a4a8a"/>
+  <rect x="8" y="8" width="112" height="106" rx="22" fill="url(#bg)"/>
+  <!-- house -->
+  <path d="M64 24 L104 58 L96 58 L96 98 L32 98 L32 58 L24 58 Z" fill="#ffffff"/>
+  <!-- phone in the doorway -->
+  <rect x="50" y="52" width="28" height="46" rx="5" fill="#241f31"/>
+  <rect x="53" y="57" width="22" height="34" rx="2" fill="#99c1f1"/>
+  <!-- download arrow on screen -->
+  <path d="M64 61 L64 80 M57 73 L64 80 L71 73" stroke="#1a5fb4" stroke-width="4" fill="none"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

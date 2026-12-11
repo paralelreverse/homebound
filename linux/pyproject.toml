@@ -1,0 +1,20 @@
+# For installing without Flatpak (e.g. a headless home server):
+#   pipx install ./linux          ->  homebound serve / homebound pair
+# The GUI additionally needs PyGObject with GTK 4 and libadwaita from your distribution.
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "homebound"
+version = "1.0.0"
+description = "Back up your Android phone to your Linux PC whenever it comes home"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+dependencies = ["segno>=1.5"]
+
+[project.scripts]
+homebound = "homebound.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["homebound*"]

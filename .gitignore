@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+linux/build-dir/
+linux/.flatpak-builder/
+linux/repo/
+*.flatpak
+.pytest_cache/
+
+# never publish keys or secrets
+*.jks
+*.keystore
+keystore.properties
+*.pem
+.env
+*.sqlite3*

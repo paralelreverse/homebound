@@ -1,0 +1,366 @@
+package io.github.homebound.restore
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
+import android.os.Build
+import io.github.homebound.backup.CancelledException
+import io.github.homebound.backup.BackupEngine
+import io.github.homebound.backup.Progress
+import io.github.homebound.backup.Volumes
+import io.github.homebound.backup.formatBytes
+import io.github.homebound.backup.sha256File
+import io.github.homebound.data.ActivityLog
+import io.github.homebound.data.Category
+import io.github.homebound.data.LocalIndex
+import io.github.homebound.data.Settings
+import io.github.homebound.net.ApiException
+import io.github.homebound.net.Discovery
+import io.github.homebound.net.ServerApi
+import io.github.homebound.util.Permissions
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** What the user picked on the restore screen. */
+data class RestoreRequest(
+    val sourceId: String,
+    val sourceName: String,
+    val categories: Set<String>,
+    /** Videos: take the PC's phone-sized copy when there is one (the 4K original stays on the PC). */
+    val smallVideos: Boolean,
+    /** Also files that were deleted on the backed-up phone after they were backed up. */
+    val includeDeleted: Boolean = false,
+)
+
+/**
+ * Brings a phone's backup back onto this phone (typically a new one):
+ *
+ *  - photos, videos, music and files go back to the same folders, with their dates
+ *    (videos as phone-sized copies if wanted); files already here are left alone
+ *  - call log and calendar are written back directly
+ *  - messages, contacts and apps are downloaded and offered as steps, because Android has the
+ *    user confirm those (default SMS app, the contacts importer, the app installer)
+ *
+ * Every restored file goes into the local index with its checksum, and the PC recognises the
+ * content on the next backup, so nothing is uploaded again.
+ */
+class RestoreEngine(
+    private val ctx: Context,
+    private val request: RestoreRequest,
+    private val cancelled: () -> Boolean,
+    private val progress: (Progress) -> Unit,
+) {
+    companion object {
+        private val running = AtomicBoolean(false)
+        val isRunning get() = running.get()
+
+        private val FILE_CATEGORIES = setOf(Category.PHOTOS, Category.VIDEOS, Category.MUSIC, Category.FILES).map { it.key }
+
+        /** Finds the paired PC on the current Wi-Fi.  Blocking. */
+        fun connect(ctx: Context): ServerApi? {
+            val settings = Settings(ctx)
+            if (!settings.isPaired) return null
+            val network = Discovery.wifiNetwork(ctx) ?: return null
+            val ep = Discovery.find(ctx, settings, network) ?: return null
+            settings.lastHost = ep.host
+            return ServerApi(ep.host, ep.port, settings.fingerprint, "${settings.deviceId}.${settings.deviceKey}", network)
+        }
+    }
+
+    private data class Entry(val path: String, val category: String, val size: Long, val mtime: Long,
+                             val sha256: String, val smallSha: String?, val smallSize: Long,
+                             val smallAvailable: Boolean)
+
+    private val state = RestoreState(ctx)
+    private val index = LocalIndex.get(ctx)
+    private var restored = 0
+    private var restoredBytes = 0L
+    private var alreadyHere = 0
+    private var failed = 0
+    private var bytesDone = 0L
+    private var bytesTotal = 0L
+    private var filesDone = 0
+    private var filesTotal = 0
+    private var lastReport = 0L
+    private val toScan = ArrayList<String>()
+
+    private fun log(msg: String) = ActivityLog.add(ctx, msg)
+    private fun checkCancelled() { if (cancelled()) throw CancelledException() }
+
+    private fun report(phase: String, detail: String, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (force || now - lastReport > 500) {
+            lastReport = now
+            progress(Progress(phase, detail, filesDone, filesTotal, bytesDone, bytesTotal))
+        }
+    }
+
+    /** Returns a one-line summary; throws on connection problems so the worker can retry. */
+    fun run(): String {
+        if (!running.compareAndSet(false, true)) return "A restore is already running"
+        try {
+            // a backup that was already running finishes its current file first
+            var waited = 0
+            while (BackupEngine.isRunning && waited++ < 120) { checkCancelled(); Thread.sleep(1000) }
+            return runExclusive()
+        } finally {
+            running.set(false)
+        }
+    }
+
+    private fun runExclusive(): String {
+        progress(Progress("Looking for ${Settings(ctx).serverName}…"))
+        val api = connect(ctx) ?: throw IOException("${Settings(ctx).serverName} is not reachable on this Wi-Fi")
+        log("Restoring ${request.sourceName}'s backup")
+
+        progress(Progress("Reading the backup's file list…"))
+        val entries = ArrayList<Entry>()
+        var after: String? = null
+        do {
+            checkCancelled()
+            val page = api.restoreManifest(request.sourceId, request.categories, after, request.includeDeleted)
+            val items = page.getJSONArray("items")
+            for (i in 0 until items.length()) {
+                val o = items.getJSONObject(i)
+                val small = o.optJSONObject("small")
+                entries += Entry(o.getString("path"), o.getString("category"), o.getLong("size"),
+                    (o.getDouble("mtime") * 1000).toLong(), o.getString("sha256"),
+                    small?.getString("sha256"), small?.optLong("size") ?: 0,
+                    small?.optBoolean("available", true) ?: false)
+            }
+            after = if (page.isNull("next")) null else page.getString("next")
+        } while (after != null)
+
+        val files = entries.filter { it.category in FILE_CATEGORIES && !it.path.startsWith("exports/") && !it.path.startsWith("apps/") }
+        val exports = entries.filter { it.path.startsWith("exports/") }
+        val apps = entries.filter { it.category == Category.APPS.key && it.path.startsWith("apps/") }
+        filesTotal = files.size
+        bytesTotal = files.sumOf { downloadSize(it) } + exports.sumOf { it.size }
+
+        if (files.isNotEmpty()) {
+            if (!Permissions.hasStorage(ctx)) {
+                log("Photos and files skipped: allow “All files access” first")
+                failed += files.size
+            } else {
+                restoreFiles(api, files)
+            }
+        }
+        restoreExports(api, exports)
+        if (apps.isNotEmpty()) prepareApps(api, apps)
+
+        val parts = mutableListOf<String>()
+        if (restored > 0) parts += "Restored $restored files (${formatBytes(restoredBytes)})"
+        if (alreadyHere > 0) parts += "$alreadyHere were already here"
+        if (failed > 0) parts += "$failed could not be restored"
+        val appsReady = state.pendingApps.length()
+        if (appsReady > 0) parts += "$appsReady app${if (appsReady == 1) "" else "s"} ready to reinstall"
+        val summary = if (parts.isEmpty()) "Nothing to restore"
+            else parts.joinToString(" · ").replaceFirstChar { it.uppercase() }
+        log(summary)
+        return summary
+    }
+
+    private fun useSmall(e: Entry) = request.smallVideos && e.category == Category.VIDEOS.key && e.smallSha != null &&
+        e.smallAvailable
+    private fun downloadSize(e: Entry) = if (useSmall(e)) e.smallSize else e.size
+
+    // ----------------------------------------------------------------- files
+    /** Where a backed-up phone path goes on this phone.  SD card files go to internal storage
+     *  when that SD card isn't in this phone. */
+    private fun target(phonePath: String): Pair<String, File>? {
+        val volId = phonePath.substringBefore('/')
+        val rest = phonePath.substringAfter('/', "")
+        if (rest.isEmpty() || rest.split('/').any { it == ".." || it.isEmpty() }) return null
+        val vols = Volumes.list(ctx)
+        val vol = vols.firstOrNull { it.id == volId } ?: vols.first()
+        return "${vol.id}/$rest" to File(vol.root, rest)
+    }
+
+    private fun restoreFiles(api: ServerApi, files: List<Entry>) {
+        for (e in files) {
+            checkCancelled()
+            val small = useSmall(e)
+            val wantSha = if (small) e.smallSha!! else e.sha256
+            val wantSize = downloadSize(e)
+            val t = target(e.path)
+            if (t == null) { failed++; filesDone++; continue }
+            var (phonePath, dest) = t
+            report("Restoring files", dest.name)
+            try {
+                if (dest.exists()) {
+                    // already here, as the original or as its phone-sized copy?
+                    val have = if (dest.length() == e.size || (e.smallSha != null && dest.length() == e.smallSize))
+                        sha256File(dest, cancelled) else null
+                    if (have != null && (have == e.sha256 || have == e.smallSha)) {
+                        index.put(phonePath, e.category, dest.length(), dest.lastModified(), have!!, LocalIndex.STATE_HASHED)
+                        alreadyHere++
+                        filesDone++
+                        bytesDone += wantSize
+                        continue
+                    }
+                    // a different file with this name: keep both
+                    val alt = uniqueName(dest)
+                    phonePath = phonePath.substringBeforeLast('/') + "/" + alt.name
+                    dest = alt
+                }
+                val dir = dest.parentFile!!
+                dir.mkdirs()
+                if (dir.usableSpace < wantSize + 256L * 1024 * 1024) {
+                    throw IOException("This phone is out of storage space")
+                }
+                val tmp = File(dir, ".${dest.name}.homebound-part")
+                if (tmp.exists() && tmp.length() > wantSize) tmp.delete()
+                val before = bytesDone
+                if (!tmp.exists() || tmp.length() < wantSize) {
+                    bytesDone += if (tmp.exists()) tmp.length() else 0
+                    api.downloadRestoreFile(request.sourceId, e.path, small, tmp, cancelled) { n ->
+                        bytesDone += n
+                        report("Restoring files", dest.name)
+                    }
+                }
+                bytesDone = before + wantSize
+                if (tmp.length() != wantSize || sha256File(tmp, cancelled) != wantSha) {
+                    tmp.delete()
+                    failed++
+                    log("${dest.name} was damaged in transfer and was skipped (try the restore again)")
+                } else {
+                    if (!tmp.renameTo(dest)) throw IOException("cannot write ${dest.path}")
+                    dest.setLastModified(e.mtime)
+                    index.put(phonePath, e.category, dest.length(), dest.lastModified(), wantSha, LocalIndex.STATE_HASHED)
+                    restored++
+                    restoredBytes += wantSize
+                    toScan += dest.absolutePath
+                    if (toScan.size >= 200) flushScan()
+                }
+            } catch (ex: CancelledException) {
+                throw ex
+            } catch (ex: ApiException) {
+                if (ex.status == 401 || ex.status == 403) throw ex
+                failed++
+                if (ex.status == 507) log("${dest.name}: ${ex.message}")
+            } catch (ex: IOException) {
+                if (ex.message == "This phone is out of storage space") { log(ex.message!!); throw ex }
+                // network trouble is rethrown so the whole restore resumes later
+                if (ex !is java.io.FileNotFoundException) throw ex
+                failed++
+            }
+            filesDone++
+        }
+        flushScan()
+        report("Restoring files", "", force = true)
+    }
+
+    private fun uniqueName(f: File): File {
+        val stem = f.nameWithoutExtension
+        val ext = f.extension.let { if (it.isEmpty()) "" else ".$it" }
+        var i = 1
+        while (true) {
+            val c = File(f.parentFile, "$stem (restored${if (i > 1) " $i" else ""})$ext")
+            if (!c.exists()) return c
+            i++
+        }
+    }
+
+    private fun flushScan() {
+        if (toScan.isEmpty()) return
+        MediaScannerConnection.scanFile(ctx, toScan.toTypedArray(), null, null)
+        toScan.clear()
+    }
+
+    // --------------------------------------------------------------- exports
+    private fun restoreExports(api: ServerApi, exports: List<Entry>) {
+        val wanted = mapOf(
+            "exports/calls.xml" to RestoreState.STEP_CALLS,
+            "exports/calendar.ics" to RestoreState.STEP_CALENDAR,
+            "exports/contacts.vcf" to RestoreState.STEP_CONTACTS,
+            "exports/sms.xml" to RestoreState.STEP_MESSAGES,
+        )
+        for (e in exports) {
+            val step = wanted[e.path] ?: continue
+            checkCancelled()
+            report("Getting messages, contacts and calendar", e.path.substringAfter('/'), force = true)
+            val dest = state.stepFile(step)
+            val tmp = File(dest.path + ".part")
+            tmp.delete()
+            api.downloadRestoreFile(request.sourceId, e.path, false, tmp, cancelled) { n -> bytesDone += n }
+            if (sha256File(tmp) != e.sha256) { tmp.delete(); failed++; continue }
+            tmp.renameTo(dest)
+            if (dest.length() == 0L) state.markDone(step, "Nothing in the backup")
+        }
+        // These two need no confirmation from the user, only the permission.
+        if (state.isPending(RestoreState.STEP_CALLS) && granted(Manifest.permission.WRITE_CALL_LOG)) {
+            report("Restoring the call log", "", force = true)
+            state.markDone(RestoreState.STEP_CALLS, CallLogRestore.restore(ctx, state.stepFile(RestoreState.STEP_CALLS)))
+        }
+        if (state.isPending(RestoreState.STEP_CALENDAR) && granted(Manifest.permission.WRITE_CALENDAR) &&
+            granted(Manifest.permission.READ_CALENDAR)) {
+            report("Restoring the calendar", "", force = true)
+            state.markDone(RestoreState.STEP_CALENDAR, CalendarRestore.restore(ctx, state.stepFile(RestoreState.STEP_CALENDAR)))
+        }
+    }
+
+    private fun granted(p: String) = Permissions.granted(ctx, p)
+
+    // ------------------------------------------------------------------ apps
+    /** Downloads the APKs of apps that aren't installed here (or are older here) for the install step. */
+    @Suppress("DEPRECATION")
+    private fun prepareApps(api: ServerApi, apps: List<Entry>) {
+        val listEntry = apps.firstOrNull { it.path == "apps/apps.json" } ?: return
+        val listFile = state.stepFile(RestoreState.STEP_APPS)
+        report("Getting the app list", "", force = true)
+        listFile.delete()
+        api.downloadRestoreFile(request.sourceId, listEntry.path, false, listFile, cancelled) {}
+        val list = runCatching { JSONArray(listFile.readText()) }.getOrElse { return }
+        val apkEntries = apps.filter { it.path != "apps/apps.json" }.groupBy { it.path.split('/')[1] }
+        val pm = ctx.packageManager
+        val pending = JSONArray()
+        val todo = ArrayList<Pair<JSONObject, List<Entry>>>()
+        for (i in 0 until list.length()) {
+            val app = list.getJSONObject(i)
+            val pkg = app.getString("package")
+            val files = apkEntries[pkg] ?: continue        // system app or APK not backed up
+            if (pkg == ctx.packageName || app.optBoolean("system")) continue
+            val installed = runCatching {
+                val pi = if (Build.VERSION.SDK_INT >= 33) pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+                else pm.getPackageInfo(pkg, 0)
+                if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+            }.getOrNull()
+            if (installed != null && installed >= app.optLong("version_code")) continue
+            todo += app to files
+        }
+        bytesTotal += todo.sumOf { (_, f) -> f.sumOf { it.size } }
+        for ((app, files) in todo) {
+            checkCancelled()
+            val pkg = app.getString("package")
+            val label = app.optString("label", pkg)
+            val dir = File(state.dir, "apps/$pkg").apply { mkdirs() }
+            val apks = ArrayList<File>()
+            try {
+                for (f in files) {
+                    report("Getting apps", label)
+                    val dest = File(dir, f.path.substringAfterLast('/'))
+                    if (!(dest.exists() && dest.length() == f.size)) {
+                        dest.delete()
+                        api.downloadRestoreFile(request.sourceId, f.path, false, dest, cancelled) { n ->
+                            bytesDone += n
+                            report("Getting apps", label)
+                        }
+                    }
+                    if (sha256File(dest) != f.sha256) throw ApiException(0, "damaged", "damaged in transfer")
+                    apks += dest
+                }
+                pending.put(state.appEntry(pkg, label, apks))
+            } catch (e: ApiException) {
+                if (e.status == 401 || e.status == 403) throw e
+                dir.deleteRecursively()
+                failed++
+            }
+        }
+        state.pendingApps = pending
+        if (pending.length() == 0) state.markDone(RestoreState.STEP_APPS, "All apps are already installed")
+    }
+}

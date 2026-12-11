@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Homebound
+GenericName=Phone Backup
+Comment=Back up your Android phone automatically when you come home
+Exec=homebound
+Icon=io.github.homebound.Homebound
+Terminal=false
+Type=Application
+Categories=Utility;Archiving;
+Keywords=backup;android;phone;sync;video;photos;
+StartupNotify=true
+X-GNOME-UsesNotifications=true
