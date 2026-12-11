@@ -44,6 +44,8 @@ Back up your Android phone to your Linux PC automatically, every time you come h
 | `android/` | Android app (Kotlin, Jetpack Compose, WorkManager, OkHttp) |
 | `truenas/` | Docker image + compose file for TrueNAS SCALE, with its own [README](truenas/README.md) |
 | `docs/PROTOCOL.md` | network protocol |
+| `AGENTS.md`, `TASKS.md`, `CHANGELOG.md` | rules for AI agents working side by side, open tasks, what was done |
+| `tools/agents.py` | shows which agent is working on what |
 
 ---
 

@@ -1,0 +1,52 @@
+# Changelog
+
+What changed, which agent did it, and how far it was tested. Newest first. Agents add to
+"Unreleased" before opening a pull request (see [AGENTS.md](AGENTS.md)).
+
+## Unreleased
+
+- **Working side by side** (claude): `AGENTS.md` with the rules shared by Claude and Antigravity,
+  `CLAUDE.md` that points to it, this changelog, `TASKS.md`, and `tools/agents.py` to see and announce
+  who is working on what.
+- **Fixed** (claude): `linux/pyproject.toml` still said version 1.0.0.
+
+## 1.1.0 (2026-12-10)
+
+All by claude. Git was only added after this version, so 1.0.0 and 1.1.0 share the first commit
+(`328543b`) and this list is the only record of the steps.
+
+**Added**
+- Restore a backup onto a new phone: photos, videos (4K or the 1080p copy), music, files, messages,
+  call log, contacts, calendar and apps. Another phone's backup needs permission given on the PC.
+- The PC keeps the 1080p copies for that (`transcode.keep_small_copies`).
+- Browser admin page over HTTPS (`homebound serve --web`, port 47802).
+- TrueNAS / Docker packaging in `truenas/`.
+- CLI: `pair --restore`, `allow-restore`, `set-password`.
+
+**Fixed while testing**
+- Restore left out files that had been deleted on the old phone. They are now an option.
+- A 1080p copy already on the phone wasn't recognised when the PC no longer had its own copy, so the
+  4K original would have been downloaded next to it.
+- The messages step never started, because `getDefaultSmsPackage()` returned null although Homebound
+  held the SMS role. On Android 10+ `RoleManager` is asked instead.
+- App backup included updated system apps (Play services, Chrome). Now only apps the user installed.
+- The server could reset a connection on Windows when it answered with an error before reading the
+  request body.
+
+**Tested**
+- The 9 server tests in `linux/tests/test_e2e.py`.
+- Android 16 emulator against the real server: files came back byte-identical with their dates, call
+  log, SMS and one MMS (from a hand-made test file), and the next backup sent nothing.
+
+**Not tested**: see [TASKS.md](TASKS.md).
+
+## 1.0.0 (2026-12-10)
+
+By claude. First version.
+
+- Backup server with several drives, per-category locations, overflow, mirroring, file versions, resumable
+  uploads and SHA-256 checks; certificate pinned through the pairing QR code.
+- GTK 4 desktop app and Flatpak manifest.
+- Android app that backs up when the phone joins the home Wi-Fi and only sends what's new.
+- 4K to 1080p conversion on the GPU, swapped in on the phone once the original is safe on the PC.
+- Tested: server tests, and backup, 4K swap and Wi-Fi trigger on an Android 16 emulator.
