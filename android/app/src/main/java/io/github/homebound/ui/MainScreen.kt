@@ -127,6 +127,8 @@ fun MainScreen(activity: MainActivity) {
                     Text("Homebound", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     Text("Backs up your phone to your PC whenever you come home.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Alpha version: you use it at your own risk",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
                 }
             }
             if (!paired) {

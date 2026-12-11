@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from . import APP_NAME, CATEGORIES, VERSION
+from . import ALPHA_TEXT, ALPHA_TITLE, APP_NAME, CATEGORIES, VERSION
 
 
 def _human(n: float) -> str:
@@ -35,6 +35,7 @@ def print_qr(text: str) -> None:
 
 def cmd_serve(core, args) -> int:
     core.events.listeners.append(lambda ts, lvl, dev, msg: print(f"{_when(ts)} [{lvl}] {msg}", flush=True))
+    print("\n".join((ALPHA_TITLE, *ALPHA_TEXT, "")), flush=True)
     from .web import check_password, set_password
     pw = os.environ.get("HOMEBOUND_ADMIN_PASSWORD")
     if pw == "change-me-please":

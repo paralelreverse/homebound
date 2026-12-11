@@ -2,6 +2,10 @@
 
 Back up your Android phone to your Linux PC automatically, every time you come home.
 
+> **Alpha stage.** This is an early test version and may have bugs that lose or damage data. Keep a
+> separate backup of anything you can't afford to lose. You test and use it entirely at your own risk:
+> any liability for what happens is strictly yours.
+
 * **Pair once** with a QR code. After that the phone backs up by itself whenever it joins the
   Wi-Fi network your PC is on (no app to open, no button to press).
 * **Everything that's reachable** without root: photos, videos, music & recordings, documents,
@@ -276,3 +280,10 @@ page's Videos tab, or set `"keep_small_copies": false` under `transcode` in `con
   this app directly (APK / F-Droid style), not through Play.
 * Only the phone's swap is destructive, and it only happens after the original's checksum is
   confirmed on the PC. Still, keep your drives healthy, and the mirror option exists for that.
+
+## Warning
+
+I vibecoded this shit in antigravity and claude code from my spare usage of my sub. I know basic coding but this is way out of my league and for all intents and purposes I am not responsible for whatever you do with it and whatever it does or doesnt do. I test each release few hours before releasing to you all so that I can make sure no crashes happen and the app works but I ai coded this shit so expect few bugs to slip in once in a blue moon that I missed.
+
+
+To any dev who complaints about me using ai to make this app, especially if you are a stereotypical arogant foss dev here is my response : GO FUCK YOURSELF, Yall were telling anyone who had a valid issue with your app to "just fork it if you don't like it" and "If you have issues make your own app". Well fuckers, I did so stop bitching about it and get over yourself.

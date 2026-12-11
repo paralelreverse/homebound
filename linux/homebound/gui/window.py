@@ -8,7 +8,7 @@ import time
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from .. import APP_NAME, CATEGORIES
+from .. import ALPHA_SHORT, APP_NAME, CATEGORIES
 from ..storage import StorageError
 from . import background
 
@@ -122,6 +122,7 @@ class MainWindow(Adw.ApplicationWindow):
                                        tooltip_text="Main menu"))
         view = Adw.ToolbarView()
         view.add_top_bar(header)
+        view.add_top_bar(Adw.Banner(title=ALPHA_SHORT, revealed=True))
         view.set_content(stack)
         self.toasts.set_child(view)
         self.set_content(self.toasts)

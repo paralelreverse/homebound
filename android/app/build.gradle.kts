@@ -15,13 +15,23 @@ android {
         versionName = "1.1.0"
     }
 
+    // Releases are signed with the project's own key, which only GitHub Actions and the owner have.
+    // Without it, `assembleRelease` uses the debug key: installable, but not over a published version.
+    val releaseKey = System.getenv("HOMEBOUND_KEYSTORE")
+    if (!releaseKey.isNullOrEmpty()) signingConfigs.create("release") {
+        storeFile = file(releaseKey)
+        storeType = "PKCS12"
+        storePassword = System.getenv("HOMEBOUND_KEYSTORE_PASSWORD")
+        keyAlias = "homebound"
+        keyPassword = System.getenv("HOMEBOUND_KEYSTORE_PASSWORD")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Sign with your own key for real releases; the debug key keeps `assembleRelease` installable.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

@@ -54,6 +54,11 @@ class Settings(context: Context) {
             "last_backup", "last_result").forEach { remove(it) }
     }
 
+    /** The user accepted the alpha notice; nothing is shown before that. */
+    var alphaAccepted: Boolean
+        get() = p.getBoolean("alpha_accepted", false)
+        set(v) = p.edit { putBoolean("alpha_accepted", v) }
+
     // ------------------------------------------------------------ preferences
     fun isEnabled(c: Category) = p.getBoolean("cat_${c.key}", c.defaultOn)
     fun setEnabled(c: Category, on: Boolean) = p.edit { putBoolean("cat_${c.key}", on) }
