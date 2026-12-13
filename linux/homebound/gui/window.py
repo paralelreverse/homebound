@@ -35,17 +35,15 @@ def when(ts) -> str:
 
 
 def action_row(title: str, subtitle: str = "", icon: str | None = None) -> Adw.ActionRow:
-    row = Adw.ActionRow(title=title, subtitle=subtitle)
-    row.set_use_markup(False)
+    # use_markup comes first: the texts may contain "&", which isn't valid markup
+    row = Adw.ActionRow(use_markup=False, title=title, subtitle=subtitle)
     if icon:
         row.add_prefix(Gtk.Image.new_from_icon_name(icon))
     return row
 
 
 def combo_row(title: str, subtitle: str, labels: list[str]) -> Adw.ComboRow:
-    row = Adw.ComboRow(title=title, subtitle=subtitle, model=Gtk.StringList.new(labels))
-    row.set_use_markup(False)
-    return row
+    return Adw.ComboRow(use_markup=False, title=title, subtitle=subtitle, model=Gtk.StringList.new(labels))
 
 
 def qr_texture(text: str):
@@ -141,7 +139,7 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def toast(self, text: str) -> None:
-        self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+        self.toasts.add_toast(Adw.Toast(use_markup=False, title=text, timeout=4))
 
     def on_event(self, level: str, message: str) -> None:
         self.pages[3].add_event(time.time(), level, message, None)
@@ -641,8 +639,7 @@ class ActivityPage(Gtk.ScrolledWindow):
             self.add_event(e["ts"], e["level"], e["message"], e["device"])
 
     def add_event(self, ts, level, message, device):
-        row = Adw.ActionRow(title=message, subtitle=f"{when(ts)}" + (f" · {device}" if device else ""))
-        row.set_use_markup(False)
+        row = action_row(message, when(ts) + (f" · {device}" if device else ""))
         row.set_title_lines(0)
         row.add_prefix(Gtk.Image.new_from_icon_name(self.ICONS.get(level, "emblem-ok-symbolic")))
         self.list.prepend(row)

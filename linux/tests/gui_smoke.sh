@@ -21,17 +21,30 @@ start() {
 shot() { import -window root "$OUT/$1.png"; }
 stop() { gapplication action $APP quit; sleep 3; }
 
-# 1. first start: the alpha notice
-start; shot 1-first-start; stop
-grep -q '"alpha_accepted": false' "$CONFIG" || { echo "the notice was accepted without a click"; exit 1; }
+accepted() { grep -q '"alpha_accepted": true' "$CONFIG"; }
+fail() { shot failed; echo "$1"; cat "$OUT/gui.log"; exit 1; }
 
-# 2. after accepting: the main window, then the pairing code
-sed -i 's/"alpha_accepted": false/"alpha_accepted": true/' "$CONFIG"
+# 1. first start: declining the alpha notice closes the app
+start; shot 1-first-start
+xdotool key Escape; sleep 4
+accepted && fail "declining the notice counted as accepting it"
+flatpak ps --columns=application | grep -q $APP && fail "the app kept running after the notice was declined"
+
+# 2. accepting it with a click.  The window is always in the same place on this screen; if the notice's
+#    text changes, see failed.png for where the button is now.
+start; accepted && fail "the notice was accepted without a click"
+xdotool mousemove 500 515 click 1; sleep 3
+accepted || fail "clicking 'I Understand and Accept' did nothing"
+stop
+
+# 3. the main window with a drive whose name isn't valid markup, then the pairing code
+mkdir -p "$HOME/R&D drive"
+flatpak run $APP add-location "$HOME/R&D drive"
 start; shot 2-main-window
 gapplication action $APP pair; sleep 4; shot 3-pairing
 stop
 
-if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL' "$OUT/gui.log"; then
+if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|from markup|refresh failed' "$OUT/gui.log"; then
     cat "$OUT/gui.log"; exit 1
 fi
 echo "GUI smoke test passed"

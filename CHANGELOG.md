@@ -38,6 +38,7 @@ share the first commit (`328543b`) and this list is the only record of those ste
   request body.
 - The mirror drive ignored the "keep free" setting and always stopped at 1 GB free. It now uses the same
   limit as the other drives. Found by running the server tests inside the Flatpak.
+- Desktop app: pop-up messages treated "&" in phone and folder names as formatting.
 - The release APK crashed on start, because code shrinking removed something WorkManager needs. Shrinking
   is off now, so the published app runs the same code that was tested.
 
