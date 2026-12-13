@@ -46,8 +46,12 @@ share the first commit (`328543b`) and this list is the only record of those ste
 - The 9 server tests in `linux/tests/test_e2e.py`.
 - Android 16 emulator against the real server: files came back byte-identical with their dates, call
   log, SMS and one MMS (from a hand-made test file), and the next backup sent nothing.
-- The signed release APK on the same emulator: the notice comes first (also when opened from a pairing
-  link) and only once, then pairing and a first backup work. The notice on the admin page in a browser.
+- The signed release APK, as built by GitHub, on the same emulator: the notice comes first (also when opened
+  from a pairing link) and only once, then pairing and a first backup work. It installs over an earlier build.
+- The notice on the admin page in a browser.
+- The Flatpak on GitHub's Ubuntu machines: all server tests pass inside it, and the desktop app opens on a
+  virtual screen, where the notice is declined and accepted and a pairing code is shown
+  (`linux/tests/gui_smoke.sh`).
 
 **Not tested**: see [TASKS.md](TASKS.md).
 
