@@ -214,7 +214,7 @@ class EndToEnd(unittest.TestCase):
             if target.exists():
                 break
             time.sleep(0.2)
-        self.assertTrue(target.exists(), "mirror copy missing")
+        self.assertTrue(target.exists(), f"mirror copy missing: {self.core.mirror.status}")
 
     def test_06_discovery(self):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

@@ -19,6 +19,9 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 
 ## Improvements
 
+- [ ] `mirror-errors`: show when the mirror drive is full or offline. The server knows
+      (`core.mirror.status["last_error"]`), but neither the desktop app nor the admin page shows it, and the
+      text is never cleared.
 - [ ] `app-retry`: an app whose reinstall is cancelled can only be retried by restoring Apps again,
       because its APK is deleted (`AppReinstaller.kt`).
 - [ ] `gtk-keep-copies`: the desktop app has no switch for keeping the 1080p copies; only the admin page has.

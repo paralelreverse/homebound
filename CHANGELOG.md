@@ -36,6 +36,8 @@ share the first commit (`328543b`) and this list is the only record of those ste
 - App backup included updated system apps (Play services, Chrome). Now only apps the user installed.
 - The server could reset a connection on Windows when it answered with an error before reading the
   request body.
+- The mirror drive ignored the "keep free" setting and always stopped at 1 GB free. It now uses the same
+  limit as the other drives. Found by running the server tests inside the Flatpak.
 - The release APK crashed on start, because code shrinking removed something WorkManager needs. Shrinking
   is off now, so the published app runs the same code that was tested.
 

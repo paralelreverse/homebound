@@ -238,6 +238,7 @@ class Mirror(threading.Thread):
         except StorageError as e:
             self.status["last_error"] = str(e)
             return
+        reserve = int(float(core.config.get("min_free_gb", 5)) * GB)  # same limit as the other drives
         while not self.stopping:
             rows = core.db.query(
                 "SELECT device_id, path, location_id, rel_path, sha256, size FROM files "
@@ -254,7 +255,7 @@ class Mirror(threading.Thread):
                 try:
                     src = core.storage.abs_path(r["location_id"], r["rel_path"])
                     dst = mroot / r["rel_path"]
-                    if shutil.disk_usage(mroot).free < r["size"] + GB:
+                    if shutil.disk_usage(mroot).free - r["size"] < reserve:
                         self.status["last_error"] = "Mirror drive is full"
                         return
                     dst.parent.mkdir(parents=True, exist_ok=True)
