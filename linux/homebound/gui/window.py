@@ -34,16 +34,24 @@ def when(ts) -> str:
     return time.strftime("%d %b %Y %H:%M", lt)
 
 
+def plain(row, title: str, subtitle: str):
+    """Sets texts that may contain "&".  Markup has to be off before they are set; passing everything to
+    the constructor doesn't guarantee that order."""
+    row.set_use_markup(False)
+    row.set_title(title)
+    row.set_subtitle(subtitle)
+    return row
+
+
 def action_row(title: str, subtitle: str = "", icon: str | None = None) -> Adw.ActionRow:
-    # use_markup comes first: the texts may contain "&", which isn't valid markup
-    row = Adw.ActionRow(use_markup=False, title=title, subtitle=subtitle)
+    row = plain(Adw.ActionRow(), title, subtitle)
     if icon:
         row.add_prefix(Gtk.Image.new_from_icon_name(icon))
     return row
 
 
 def combo_row(title: str, subtitle: str, labels: list[str]) -> Adw.ComboRow:
-    return Adw.ComboRow(use_markup=False, title=title, subtitle=subtitle, model=Gtk.StringList.new(labels))
+    return plain(Adw.ComboRow(model=Gtk.StringList.new(labels)), title, subtitle)
 
 
 def qr_texture(text: str):
