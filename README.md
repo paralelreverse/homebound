@@ -2,6 +2,10 @@
 
 Back up your Android phone to your Linux PC automatically, every time you come home.
 
+> **Alpha stage.** This is an early test version and may have bugs that lose or damage data. Keep a
+> separate backup of anything you can't afford to lose. You test and use it entirely at your own risk:
+> any liability for what happens is strictly yours.
+
 * **Pair once** with a QR code. After that the phone backs up by itself whenever it joins the
   Wi-Fi network your PC is on (no app to open, no button to press).
 * **Everything that's reachable** without root: photos, videos, music & recordings, documents,
@@ -36,6 +40,27 @@ Back up your Android phone to your Linux PC automatically, every time you come h
    swap them in, free space
 ```
 
+## Install
+
+Download both files from the [Releases page](https://github.com/paralelreverse/homebound/releases)
+(while this repository is private, only people with access to it can, signed in to GitHub):
+
+* **Phone** (Android 8 or newer): open `Homebound-<version>.apk` on the phone and allow your browser or
+  file manager to install apps when Android asks. Newer versions install over older ones and keep the
+  pairing. A debug build you made yourself has to be uninstalled first, because it's signed with another key.
+* **Linux PC** (64-bit Intel/AMD):
+
+  ```sh
+  flatpak install --user ./Homebound-<version>-x86_64.flatpak
+  flatpak run io.github.homebound.Homebound
+  ```
+
+  If Flatpak can't find the GNOME runtime, add Flathub first:
+  `flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo`
+
+Use the same version on both, then continue with [First start](#first-start). `SHA256SUMS.txt` on the
+Releases page lets you check the downloads. For a NAS, see [truenas/README.md](truenas/README.md).
+
 ## Repository layout
 
 | Folder | What |
@@ -46,12 +71,13 @@ Back up your Android phone to your Linux PC automatically, every time you come h
 | `docs/PROTOCOL.md` | network protocol |
 | `AGENTS.md`, `TASKS.md`, `CHANGELOG.md` | rules for AI agents working side by side, open tasks, what was done |
 | `tools/agents.py` | shows which agent is working on what |
+| `.github/workflows/build.yml` | tests and builds every pull request, and publishes releases |
 
 ---
 
 ## Linux PC
 
-### Build and install the Flatpak
+### Build the Flatpak yourself
 
 ```sh
 flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50
@@ -180,7 +206,8 @@ at Google Play Protect's prompt for the unknown test APK).
 
 ### Build
 
-Open `android/` in Android Studio and press Run, or:
+Only needed to change the app; otherwise [install](#install) the finished APK. Open `android/` in
+Android Studio and press Run, or:
 
 ```sh
 cd android
@@ -267,6 +294,17 @@ page's Videos tab, or set `"keep_small_copies": false` under `transcode` in `con
 | SMS/MMS and call log | the XML files use the layout of the "SMS Backup & Restore" app, which can restore them |
 | Apps | install the APKs from `Apps/`; `apps.json` lists everything that was installed |
 
+## Publishing a release
+
+1. Set the new version everywhere (`python tools/check_version.py` lists files that disagree), raise
+   `versionCode` in `android/app/build.gradle.kts`, and give `CHANGELOG.md` a section for it.
+2. Merge to `main`, then push a tag: `git tag v1.2.0 origin/main && git push origin v1.2.0`.
+3. GitHub tests and builds everything, and only then publishes the APK, the Flatpak and their checksums.
+
+The APK is signed with the project's own key, stored in the repository secrets `ANDROID_KEYSTORE_BASE64`
+and `ANDROID_KEYSTORE_PASSWORD`. Keep a backup of that key: without it, no update can be installed over
+the published app.
+
 ## Limitations
 
 * App data (game saves, chat databases, settings) is private to each app on Android and can't be
@@ -276,3 +314,10 @@ page's Videos tab, or set `"keep_small_copies": false` under `transcode` in `con
   this app directly (APK / F-Droid style), not through Play.
 * Only the phone's swap is destructive, and it only happens after the original's checksum is
   confirmed on the PC. Still, keep your drives healthy, and the mirror option exists for that.
+
+## Warning
+
+I vibecoded this shit in antigravity and claude code from my spare usage of my sub. I know basic coding but this is way out of my league and for all intents and purposes I am not responsible for whatever you do with it and whatever it does or doesnt do. I test each release few hours before releasing to you all so that I can make sure no crashes happen and the app works but I ai coded this shit so expect few bugs to slip in once in a blue moon that I missed.
+
+
+To any dev who complaints about me using ai to make this app, especially if you are a stereotypical arogant foss dev here is my response : GO FUCK YOURSELF, Yall were telling anyone who had a valid issue with your app to "just fork it if you don't like it" and "If you have issues make your own app". Well fuckers, I did so stop bitching about it and get over yourself.

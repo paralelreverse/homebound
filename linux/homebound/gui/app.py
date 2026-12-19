@@ -10,7 +10,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
-from .. import APP_ID, APP_NAME, VERSION  # noqa: E402
+from .. import ALPHA_TEXT, ALPHA_TITLE, APP_ID, APP_NAME, VERSION  # noqa: E402
 from ..core import HomeboundCore  # noqa: E402
 from . import background  # noqa: E402
 
@@ -20,6 +20,7 @@ class HomeboundApp(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.core: HomeboundCore | None = None
         self.window = None
+        self._alpha_open = False
         self.add_main_option("background", ord("b"), GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Start without opening a window", None)
 
@@ -39,6 +40,10 @@ class HomeboundApp(Adw.Application):
                 self.set_accels_for_action(f"app.{name}", accels)
         # The server must keep running after the window is closed.
         self.hold()
+        if self.core.config.get("alpha_accepted"):
+            self._set_up_autostart()
+
+    def _set_up_autostart(self):
         if self.core.config.get("run_in_background", True):
             background.set_autostart(True)
 
@@ -61,12 +66,37 @@ class HomeboundApp(Adw.Application):
         if self.window is None:
             self.window = MainWindow(self)
         self.window.present()
-        if pair:
+        if not self.core.config.get("alpha_accepted"):
+            self._show_alpha_notice()
+        elif pair:
             self.window.open_pairing()
+
+    def _show_alpha_notice(self):
+        """Nothing can be used before the user accepts; declining closes the app."""
+        if self._alpha_open:
+            return
+        self._alpha_open = True
+        dialog = Adw.AlertDialog(heading=ALPHA_TITLE, body="\n\n".join(ALPHA_TEXT))
+        dialog.add_response("close", "Close Homebound")
+        dialog.add_response("accept", "I Understand and Accept")
+        dialog.set_response_appearance("accept", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response("close")
+        dialog.connect("response", self._on_alpha_response)
+        dialog.present(self.window)
+
+    def _on_alpha_response(self, _dialog, response):
+        self._alpha_open = False
+        if response == "accept":
+            self.core.config.update(lambda d: d.update(alpha_accepted=True))
+            self._set_up_autostart()
+        else:
+            self.quit()
 
     def window_closed(self):
         self.window = None
-        if not self.core.config.get("run_in_background", True):
+        self._alpha_open = False
+        # Don't keep running in the background for someone who never accepted the notice.
+        if not self.core.config.get("run_in_background", True) or not self.core.config.get("alpha_accepted"):
             self.quit()
 
     def _quit(self, *_):

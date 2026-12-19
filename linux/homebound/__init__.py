@@ -5,6 +5,16 @@ APP_NAME = "Homebound"
 VERSION = "1.1.0"
 PROTOCOL_VERSION = 1
 
+# Shown before first use and accepted by the user. Keep in step with the phone app's AlphaNotice.kt.
+ALPHA_TITLE = "Homebound is in its alpha stage"
+ALPHA_TEXT = (
+    "This is an early test version. It may have bugs that lose, damage or overwrite your files, "
+    "messages or other data. Keep a separate backup of anything you can't afford to lose.",
+    "You test and use Homebound entirely at your own risk. Any liability for what happens while you "
+    "use it, including lost data, is strictly yours. The developers are not responsible.",
+)
+ALPHA_SHORT = "Alpha version: you use it at your own risk"
+
 DEFAULT_PORT = 47800        # HTTPS API (TCP)
 DISCOVERY_PORT = 47801      # LAN discovery (UDP broadcast)
 ADMIN_PORT = 47802          # optional browser admin page (HTTPS)

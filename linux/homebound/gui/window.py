@@ -8,7 +8,7 @@ import time
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from .. import APP_NAME, CATEGORIES
+from .. import ALPHA_SHORT, APP_NAME, CATEGORIES
 from ..storage import StorageError
 from . import background
 
@@ -34,18 +34,24 @@ def when(ts) -> str:
     return time.strftime("%d %b %Y %H:%M", lt)
 
 
-def action_row(title: str, subtitle: str = "", icon: str | None = None) -> Adw.ActionRow:
-    row = Adw.ActionRow(title=title, subtitle=subtitle)
+def plain(row, title: str, subtitle: str):
+    """Sets texts that may contain "&".  Markup has to be off before they are set; passing everything to
+    the constructor doesn't guarantee that order."""
     row.set_use_markup(False)
+    row.set_title(title)
+    row.set_subtitle(subtitle)
+    return row
+
+
+def action_row(title: str, subtitle: str = "", icon: str | None = None) -> Adw.ActionRow:
+    row = plain(Adw.ActionRow(), title, subtitle)
     if icon:
         row.add_prefix(Gtk.Image.new_from_icon_name(icon))
     return row
 
 
 def combo_row(title: str, subtitle: str, labels: list[str]) -> Adw.ComboRow:
-    row = Adw.ComboRow(title=title, subtitle=subtitle, model=Gtk.StringList.new(labels))
-    row.set_use_markup(False)
-    return row
+    return plain(Adw.ComboRow(model=Gtk.StringList.new(labels)), title, subtitle)
 
 
 def qr_texture(text: str):
@@ -122,6 +128,7 @@ class MainWindow(Adw.ApplicationWindow):
                                        tooltip_text="Main menu"))
         view = Adw.ToolbarView()
         view.add_top_bar(header)
+        view.add_top_bar(Adw.Banner(title=ALPHA_SHORT, revealed=True))
         view.set_content(stack)
         self.toasts.set_child(view)
         self.set_content(self.toasts)
@@ -140,7 +147,7 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def toast(self, text: str) -> None:
-        self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+        self.toasts.add_toast(Adw.Toast(use_markup=False, title=text, timeout=4))
 
     def on_event(self, level: str, message: str) -> None:
         self.pages[3].add_event(time.time(), level, message, None)
@@ -152,7 +159,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_close(self, *_):
         GLib.source_remove(self._timer)
-        if self.core.config.get("run_in_background", True) and not getattr(self.app, "_told_background", False):
+        stays = self.core.config.get("run_in_background", True) and self.core.config.get("alpha_accepted")
+        if stays and not getattr(self.app, "_told_background", False):
             self.app._told_background = True
             n = Gio.Notification.new(APP_NAME)
             n.set_body("Still running in the background - your phone will back up when it comes home.")
@@ -639,8 +647,7 @@ class ActivityPage(Gtk.ScrolledWindow):
             self.add_event(e["ts"], e["level"], e["message"], e["device"])
 
     def add_event(self, ts, level, message, device):
-        row = Adw.ActionRow(title=message, subtitle=f"{when(ts)}" + (f" · {device}" if device else ""))
-        row.set_use_markup(False)
+        row = action_row(message, when(ts) + (f" · {device}" if device else ""))
         row.set_title_lines(0)
         row.add_prefix(Gtk.Image.new_from_icon_name(self.ICONS.get(level, "emblem-ok-symbolic")))
         self.list.prepend(row)

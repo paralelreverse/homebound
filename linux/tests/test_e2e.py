@@ -214,7 +214,7 @@ class EndToEnd(unittest.TestCase):
             if target.exists():
                 break
             time.sleep(0.2)
-        self.assertTrue(target.exists(), "mirror copy missing")
+        self.assertTrue(target.exists(), f"mirror copy missing: {self.core.mirror.status}")
 
     def test_06_discovery(self):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -418,6 +418,10 @@ class EndToEnd(unittest.TestCase):
         state = json.loads(state)
         self.assertIn(self.device_id, [d["id"] for d in state["devices"]])
         self.assertEqual(len(state["locations"]), 3)
+        self.assertFalse(state["alpha"]["accepted"])  # the notice is shown until it is accepted
+        self.assertIn("own risk", " ".join(state["alpha"]["text"]))
+        self.assertEqual(req("POST", "/api/accept-alpha", {})[0], 200)
+        self.assertTrue(json.loads(req("GET", "/api/state")[1])["alpha"]["accepted"])
         self.assertEqual(req("POST", "/api/pair", {}, csrf=False)[0], 403)
         st, p = req("POST", "/api/pair", {"restore": True})
         p = json.loads(p)

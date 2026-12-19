@@ -5,15 +5,12 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
-- **Working side by side** (claude): `AGENTS.md` with the rules shared by Claude and Antigravity,
-  `CLAUDE.md` that points to it, this changelog, `TASKS.md`, and `tools/agents.py` to see and announce
-  who is working on what.
-- **Fixed** (claude): `linux/pyproject.toml` still said version 1.0.0.
+Nothing yet.
 
 ## 1.1.0 (2026-12-10)
 
-All by claude. Git was only added after this version, so 1.0.0 and 1.1.0 share the first commit
-(`328543b`) and this list is the only record of the steps.
+All by claude, and the first version published on GitHub. Git was added late, so 1.0.0 and most of 1.1.0
+share the first commit (`328543b`) and this list is the only record of those steps.
 
 **Added**
 - Restore a backup onto a new phone: photos, videos (4K or the 1080p copy), music, files, messages,
@@ -22,6 +19,13 @@ All by claude. Git was only added after this version, so 1.0.0 and 1.1.0 share t
 - Browser admin page over HTTPS (`homebound serve --web`, port 47802).
 - TrueNAS / Docker packaging in `truenas/`.
 - CLI: `pair --restore`, `allow-restore`, `set-password`.
+- Alpha and liability notice that has to be accepted before first use, in the phone app, the desktop app
+  and the admin page. `homebound serve` prints it.
+- GitHub Actions: test and build every pull request, and publish a signed APK and the Flatpak for
+  version tags.
+- The AI disclosure in `README.md`, word for word the one from Fossistant.
+- `AGENTS.md`, `CLAUDE.md`, `TASKS.md`, this changelog and `tools/agents.py`, so Claude and Antigravity
+  can work side by side.
 
 **Fixed while testing**
 - Restore left out files that had been deleted on the old phone. They are now an option.
@@ -32,11 +36,22 @@ All by claude. Git was only added after this version, so 1.0.0 and 1.1.0 share t
 - App backup included updated system apps (Play services, Chrome). Now only apps the user installed.
 - The server could reset a connection on Windows when it answered with an error before reading the
   request body.
+- The mirror drive ignored the "keep free" setting and always stopped at 1 GB free. It now uses the same
+  limit as the other drives. Found by running the server tests inside the Flatpak.
+- Desktop app: pop-up messages treated "&" in phone and folder names as formatting.
+- The release APK crashed on start, because code shrinking removed something WorkManager needs. Shrinking
+  is off now, so the published app runs the same code that was tested.
 
 **Tested**
 - The 9 server tests in `linux/tests/test_e2e.py`.
 - Android 16 emulator against the real server: files came back byte-identical with their dates, call
   log, SMS and one MMS (from a hand-made test file), and the next backup sent nothing.
+- The signed release APK, as built by GitHub, on the same emulator: the notice comes first (also when opened
+  from a pairing link) and only once, then pairing and a first backup work. It installs over an earlier build.
+- The notice on the admin page in a browser.
+- The Flatpak on GitHub's Ubuntu machines: all server tests pass inside it, and the desktop app opens on a
+  virtual screen, where the notice is declined and accepted and a pairing code is shown
+  (`linux/tests/gui_smoke.sh`).
 
 **Not tested**: see [TASKS.md](TASKS.md).
 

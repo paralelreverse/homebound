@@ -8,8 +8,9 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 
 - [ ] `docker-image`: build the image from `truenas/Dockerfile` and start it with the compose file.
 - [ ] `truenas-install`: install on a real TrueNAS SCALE box by following `truenas/README.md`, with GPU.
-- [ ] `flatpak-build`: build and start the Flatpak on Linux, and click through the GTK app, including
-      "Restore others" and the new-phone checkbox when pairing.
+- [ ] `flatpak-desktop`: use the Flatpak on a real Linux desktop: adding a drive with the folder picker,
+      pairing a phone, running in the background, starting at login, notifications, "Restore others" and the
+      new-phone checkbox. GitHub only checks that it builds, opens and shows a pairing code.
 - [ ] `gpu-encoding`: 4K to 1080p with VA-API and NVENC on real hardware (tests used the CPU).
 - [ ] `real-phone`: backup and restore on real phones, including a restore onto a *second* phone. The
       emulator only restored its own backup; two phones are covered by the server tests alone.
@@ -19,6 +20,9 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 
 ## Improvements
 
+- [ ] `mirror-errors`: show when the mirror drive is full or offline. The server knows
+      (`core.mirror.status["last_error"]`), but neither the desktop app nor the admin page shows it, and the
+      text is never cleared.
 - [ ] `app-retry`: an app whose reinstall is cancelled can only be retried by restoring Apps again,
       because its APK is deleted (`AppReinstaller.kt`).
 - [ ] `gtk-keep-copies`: the desktop app has no switch for keeping the 1080p copies; only the admin page has.

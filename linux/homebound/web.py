@@ -22,7 +22,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import APP_NAME, CATEGORIES, VERSION
+from . import ALPHA_SHORT, ALPHA_TEXT, ALPHA_TITLE, APP_NAME, CATEGORIES, VERSION
 from .certgen import server_ssl_context
 from .config import CODECS, ENCODERS, QUALITY_LEVELS
 from .core import ApiError, local_ipv4_addresses
@@ -190,6 +190,7 @@ class AdminHandler(BaseHTTPRequestHandler):
             d.pop("last_backup_stats", None)
         self._json({
             "app": {"name": APP_NAME, "version": VERSION},
+            "alpha": {"accepted": cfg["alpha_accepted"], "title": ALPHA_TITLE, "text": ALPHA_TEXT, "short": ALPHA_SHORT},
             "server": {"name": cfg["server_name"], "port": cfg["port"], "discovery_port": cfg["discovery_port"],
                        "addresses": local_ipv4_addresses(), "fingerprint": core.fingerprint, **core.server_state},
             "devices": devices,
@@ -223,6 +224,11 @@ class AdminHandler(BaseHTTPRequestHandler):
         b = self._body()
         p = self.core.create_pairing(restore=bool(b.get("restore")))
         self._json({"uri": p["uri"], "expires": p["expires"], "addresses": p["addresses"], "svg": qr_svg(p["uri"])})
+
+    def post_accept_alpha(self):
+        self._body()
+        self.core.config.update(lambda d: d.update(alpha_accepted=True))
+        self._json({"ok": True})
 
     def post_devices_remove(self, device_id):
         self._body()
@@ -361,7 +367,11 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
 .ev{font-size:13px;padding:6px 0;border-top:1px solid var(--line)}.ev time{color:var(--dim);margin-right:8px}
 .browse{max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin:8px 0}.browse div{padding:6px 10px;cursor:pointer}.browse div:hover{background:var(--bg)}
 #err{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--bad);color:#fff;padding:10px 16px;border-radius:8px;display:none;max-width:90%}
+#alpha{position:fixed;inset:0;z-index:5;background:var(--bg);overflow:auto;padding:12vh 20px 20px}#alpha[hidden]{display:none}#alpha .card{max-width:560px;margin:0 auto}
+#alpha h2{font-size:20px;margin:0 0 12px}#alphaBar{background:var(--warn);color:var(--bg);text-align:center;font-size:13px;padding:4px 12px}
 </style></head><body>
+<div id="alpha" role="dialog" aria-modal="true" aria-labelledby="alphaT" hidden><div class="card"><h2 id="alphaT"></h2><div id="alphaB"></div><button class="b" id="alphaOk">I understand and accept</button></div></div>
+<div id="alphaBar"></div>
 <header><div><h1>Homebound</h1><div class="sub" id="srv"></div></div>
 <nav><button data-p="phones" class="on">Phones</button><button data-p="storage">Storage</button><button data-p="videos">Videos</button><button data-p="activity">Activity</button></nav></header>
 <main>
@@ -402,7 +412,9 @@ async function api(path,body){const r=await fetch("api/"+path,body===undefined?{
  const j=await r.json().catch(()=>({}));if(!r.ok){err(j.message||("Error "+r.status));throw new Error(j.message)}return j}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button,section").forEach(x=>x.classList.remove("on"));b.classList.add("on");$("#"+b.dataset.p).classList.add("on")});
 function opts(sel,list,cur,labels){sel.innerHTML=list.map((v,i)=>`<option value="${esc(v)}"${v==cur?" selected":""}>${esc(labels?labels[i]:v)}</option>`).join("")}
-function render(){const s=S;$("#srv").textContent=`${s.server.name} · ${s.server.running?"listening on "+(s.server.addresses.join(", ")||"?")+" port "+s.server.port:(s.server.error||"not running")} · v${s.app.version}`;
+function render(){const s=S;$("#alpha").hidden=s.alpha.accepted;$("#alphaT").textContent=s.alpha.title;$("#alphaBar").textContent=s.alpha.short;
+ if(!$("#alphaB").children.length)$("#alphaB").innerHTML=s.alpha.text.map(t=>`<p>${esc(t)}</p>`).join("");
+ $("#srv").textContent=`${s.server.name} · ${s.server.running?"listening on "+(s.server.addresses.join(", ")||"?")+" port "+s.server.port:(s.server.error||"not running")} · v${s.app.version}`;
  $("#devs").innerHTML=s.devices.length?s.devices.map(d=>{const a=d.active&&d.session;const sub=(a?`Backing up now… ${d.session.files} files (${human(d.session.bytes)})`:`Last backup: ${when(d.last_backup_finished)}${d.last_backup_status&&d.last_backup_status!="ok"?" ("+d.last_backup_status+")":""}`)+`\n${d.files.toLocaleString()} files · ${human(d.bytes)}`+(d.saved_on_phone?` · ${human(d.saved_on_phone)} freed on the phone`:"")+(d.model?`\n${d.model} · ${d.os||""} · seen ${when(d.last_seen)}`:"");
   return `<div class="row"><div class="t"><b>${esc(d.name)}</b><span>${esc(sub)}</span><label class="sw"><input type="checkbox" data-ra="${d.id}"${d.restore_access?" checked":""}> May restore other phones' backups</label></div><button class="x" data-rm="${d.id}" data-n="${esc(d.name)}">Unpair</button></div>`}).join(""):'<p class="d">No phones yet.</p>';
  document.querySelectorAll("[data-ra]").forEach(c=>c.onchange=()=>api(`devices/${c.dataset.ra}/restore-access`,{allowed:c.checked}).then(load));
@@ -429,6 +441,7 @@ $("#minfree").onchange=()=>api("settings",{min_free_gb:+$("#minfree").value}).th
 $("#keepv").onchange=()=>api("settings",{keep_versions:$("#keepv").checked}).then(load);
 const tc=()=>api("settings",{transcode:{enabled:$("#tcOn").checked,keep_small_copies:$("#tcKeep").checked,encoder:$("#tcEnc").value,codec:$("#tcCodec").value,quality:$("#tcQ").value,target_height:+$("#tcH").value}}).then(load);
 ["#tcOn","#tcKeep","#tcEnc","#tcCodec","#tcQ","#tcH"].forEach(i=>$(i).onchange=tc);
+$("#alphaOk").onclick=()=>api("accept-alpha",{}).then(load);
 $("#retry").onclick=()=>api("transcodes/retry",{}).then(load);$("#detect").onclick=()=>api("encoders/detect",{}).then(load);
 $("#pairBtn").onclick=async()=>{const p=await api("pair",{restore:$("#pairRestore").checked});const known=new Set(S.devices.map(d=>d.id));
  const tick=()=>{const left=Math.max(0,Math.round(p.expires-Date.now()/1000));const fresh=S.devices.find(d=>!known.has(d.id));

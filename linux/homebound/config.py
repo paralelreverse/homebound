@@ -57,6 +57,8 @@ DEFAULTS: dict = {
     # keep older versions of files that changed on the phone
     "keep_versions": True,
     "run_in_background": True,
+    # the user accepted the alpha notice (desktop app or admin page)
+    "alpha_accepted": False,
     "transcode": {
         "enabled": True,
         "encoder": "auto",          # auto | vaapi | nvenc | cpu

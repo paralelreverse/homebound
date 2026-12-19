@@ -6,7 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import io.github.homebound.data.Settings
+import io.github.homebound.ui.AlphaNotice
 import io.github.homebound.ui.HomeboundTheme
 import io.github.homebound.ui.MainScreen
 
@@ -20,9 +25,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIntent(intent)
+        val settings = Settings(this)
         setContent {
             HomeboundTheme {
-                MainScreen(this)
+                var accepted by remember { mutableStateOf(settings.alphaAccepted) }
+                if (accepted) MainScreen(this)
+                else AlphaNotice(
+                    onAccept = { settings.alphaAccepted = true; accepted = true },
+                    onClose = { finish() })
             }
         }
     }
