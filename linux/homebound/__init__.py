@@ -2,7 +2,7 @@
 
 APP_ID = "io.github.homebound.Homebound"
 APP_NAME = "Mobile Link"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PROTOCOL_VERSION = 1
 
 # Shown before first use and accepted by the user. Keep in step with the phone app's AlphaNotice.kt.

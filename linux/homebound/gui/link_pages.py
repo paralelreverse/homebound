@@ -234,13 +234,13 @@ class MessagesPage(LinkPage):
 
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.list.connect("row-activated", lambda _l, row: self.open(row.thread))
-        left = Adw.ToolbarView(width_request=250)
+        left = Adw.ToolbarView()
         new = Gtk.Button(label="New Message", margin_top=8, margin_bottom=4, margin_start=8, margin_end=8)
         new.connect("clicked", lambda *_: self._new())
         left.add_top_bar(new)
         left.set_content(Gtk.ScrolledWindow(child=self.list, hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True))
 
-        self.title = label("", "heading", ellipsize=Pango.EllipsizeMode.END, margin_top=10, margin_bottom=8)
+        self.title = label("", "heading", ellipsize=Pango.EllipsizeMode.END)
         self.bubbles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.END,
                                margin_top=12, margin_bottom=12, margin_start=16, margin_end=16)
         self.scroller = Gtk.ScrolledWindow(child=self.bubbles, hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
@@ -252,18 +252,18 @@ class MessagesPage(LinkPage):
         bottom.append(self.entry)
         bottom.append(self.send_button)
         talk = Adw.ToolbarView()
-        talk.add_top_bar(self.title)
+        # In a narrow window this bar also gets the button back to the conversations.
+        talk.add_top_bar(Adw.HeaderBar(title_widget=self.title, show_start_title_buttons=False, show_end_title_buttons=False))
         talk.set_content(self.scroller)
         talk.add_bottom_bar(bottom)
         self.right = Gtk.Stack(hexpand=True)
         self.right.add_named(Adw.StatusPage(icon_name=self.icon, title="Choose a conversation"), "empty")
         self.right.add_named(talk, "talk")
 
-        box = Gtk.Box()
-        box.append(left)
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-        box.append(self.right)
-        self.stack.add_named(box, "content")
+        self.split = Adw.NavigationSplitView(
+            sidebar=Adw.NavigationPage(child=left, title="Conversations"),
+            content=Adw.NavigationPage(child=self.right, title="Conversation"), min_sidebar_width=220, max_sidebar_width=280)
+        self.stack.add_named(self.split, "content")
 
     def load(self):
         self.contacts = None
@@ -310,6 +310,7 @@ class MessagesPage(LinkPage):
         self.title.set_tooltip_text(t["number"])
         self.entry.set_sensitive(bool(t["number"]))
         self.right.set_visible_child_name("talk")
+        self.split.set_show_content(True)
         clear(self.bubbles)
         if t["id"] is not None:
             self._load_messages()

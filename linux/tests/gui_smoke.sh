@@ -69,9 +69,10 @@ page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones
 xdotool search --name '^Mobile Link$' windowsize --sync 400 700; sleep 2; shot 9-narrow
+page messages; shot 10-narrow-messages
 stop
 
-if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|Gtk-WARNING|from markup|refresh failed' "$OUT/gui.log"; then
+if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|Gtk-WARNING|Adwaita-WARNING|from markup|refresh failed' "$OUT/gui.log"; then
     cat "$OUT/gui.log"; exit 1
 fi
 echo "GUI smoke test passed"

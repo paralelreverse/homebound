@@ -1,6 +1,7 @@
 # Mobile Link
 
-Back up your Android phone to your Linux PC automatically, every time you come home.
+Use your Android phone from your Linux PC, and back it up automatically every time you come home.
+(Before version 1.2 this app was called Homebound.)
 
 > **Alpha stage.** This is an early test version and may have bugs that lose or damage data. Keep a
 > separate backup of anything you can't afford to lose. You test and use it entirely at your own risk:
@@ -8,6 +9,10 @@ Back up your Android phone to your Linux PC automatically, every time you come h
 
 * **Pair once** with a QR code. After that the phone backs up by itself whenever it joins the
   Wi-Fi network your PC is on (no app to open, no button to press).
+* **Phone link**: while the phone is at home, read and write text messages, see and answer
+  notifications, see who is calling and silence the phone, browse its files, send files, links and copied
+  text both ways, control its music, and make it ring when you can't find it. All of it also works while
+  the phone is locked. No debugging mode, no cloud, no account.
 * **Everything that's reachable** without root: photos, videos, music & recordings, documents,
   downloads, WhatsApp/Telegram media, SD cards, **SMS & MMS, call log, contacts, calendars**, and
   optionally the APK files of your installed apps.
@@ -124,6 +129,19 @@ flatpak override --user --filesystem=/srv/backup io.github.homebound.Homebound
 * Intel: `flatpak install flathub org.freedesktop.Platform.VAAPI.Intel//25.08`.
 * NVIDIA: proprietary driver 530 or newer. Flatpak installs the matching `GL.nvidia` extension.
 * With no usable GPU it falls back to the CPU (x264), which is much slower.
+
+### Phone link
+
+The phone connects by itself within a few seconds of joining your Wi-Fi, if Mobile Link runs on the PC (also in
+the background). In the phone app, under *Phone link*, allow what you want to use:
+
+* **Notifications** and **Music** need Android's "notification access". If Android greys it out for an app that
+  wasn't installed from a store: *Settings › Apps › Mobile Link › ⋮ › Allow restricted settings*.
+* **Unrestricted battery** lets it connect while the phone is in your pocket.
+* To send something from the phone: *Share › Send to PC* in any app, or *Send clipboard* in its notification.
+
+Good to know: Android hides one-time codes from apps like this one, encrypted chat messages (RCS) may be missing
+from *Messages*, and pictures in messages are only shown on the phone.
 
 ### Where files go
 

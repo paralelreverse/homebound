@@ -7,6 +7,30 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 Nothing yet.
 
+## 1.2.0 (2026-12-23)
+
+By claude.
+
+**Added**
+- Phone link: what KDE Connect is used for, inside this app and over the pairing it already has. Text messages,
+  notifications with replies and buttons, calls, files both ways, clipboard, links, music, battery and "find my
+  phone". Described in `docs/PROTOCOL.md`. Written from scratch; no KDE Connect code is included.
+- Desktop app: a sidebar, the pages Overview, Messages, Notifications and Files, pop-ups for the phone's
+  notifications (can be switched off per app), and dropping files on the window to send them.
+- Phone app: "Send to PC" in Android's share menu.
+
+**Changed**
+- New name: Mobile Link. The ids, the `homebound` command, `homebound://` links and the folders on backup drives
+  keep the old name, so existing pairings and backups go on working.
+- The phone also reacts to joining Wi-Fi when automatic backups are off but the phone link is on.
+
+**Tested**
+- 11 new server tests (`linux/tests/test_link.py`).
+- Android 16 emulator against the real server: pairing, connecting by itself, reconnecting after losing Wi-Fi,
+  incoming and outgoing SMS, answering, pressing buttons on and dismissing notifications, an incoming call with
+  silencing (the ringtone comes back afterwards), 30 MB and 20 MB files byte-identical, clipboard and sharing both ways.
+- The desktop app on a virtual screen with a stand-in phone (`linux/tests/gui_smoke.sh`, `fake_phone.py`).
+
 ## 1.1.0 (2026-12-10)
 
 All by claude, and the first version published on GitHub. Git was added late, so 1.0.0 and most of 1.1.0

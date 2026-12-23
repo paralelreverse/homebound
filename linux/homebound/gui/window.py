@@ -113,7 +113,7 @@ CSS = """
 
 # (id, title, icon); None starts the next group
 PAGES = (
-    ("overview", "Overview", "phone-symbolic"),
+    ("overview", "Overview", "user-home-symbolic"),
     ("messages", "Messages", "mail-unread-symbolic"),
     ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
     ("files", "Files", "folder-symbolic"),
@@ -137,7 +137,7 @@ class MainWindow(Adw.ApplicationWindow):
         css.load_from_string(CSS)
         Gtk.StyleContext.add_provider_for_display(self.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.toasts = Adw.ToastOverlay()
-        self.stack = Gtk.Stack()
+        self.stack = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
         self.pages = {}
         for name, cls in (("overview", OverviewPage), ("messages", MessagesPage), ("notifications", NotificationsPage),
                           ("files", FilesPage), ("phones", PhonesPage), ("storage", StoragePage), ("videos", VideosPage),
@@ -196,6 +196,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.set_content(self.split)
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 620sp"))
         narrow.add_setter(self.split, "collapsed", True)
+        narrow.add_setter(self.pages["messages"].split, "collapsed", True)
         self.add_breakpoint(narrow)
 
         drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
@@ -461,7 +462,7 @@ class PhonesPage(Adw.PreferencesPage):
             title="Paired phones",
             description="Phones back up automatically whenever they join the same Wi-Fi network as this PC. "
                         "Only new and changed files are sent, over an encrypted connection.")
-        pair = Gtk.Button(label="Pair Phone", css_classes=["suggested-action"])
+        pair = Gtk.Button(label="Pair Phone", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
         pair.connect("clicked", lambda *_: win.open_pairing())
         self.group.set_header_suffix(pair)
         self.add(self.group)
@@ -562,7 +563,7 @@ class StoragePage(Adw.PreferencesPage):
             title="Backup drives",
             description="Folders on your hard drives where backups are stored. Add as many as you like: "
                         "when a drive is full or unplugged, the next one is used.")
-        add = Gtk.Button(label="Add Drive or Folder")
+        add = Gtk.Button(label="Add Drive or Folder", valign=Gtk.Align.CENTER)
         add.connect("clicked", self._add)
         self.loc_group.set_header_suffix(add)
         self.add(self.loc_group)
@@ -751,7 +752,7 @@ class VideosPage(Adw.PreferencesPage):
         self.add(g)
 
         self.queue = Adw.PreferencesGroup(title="Queue")
-        retry = Gtk.Button(label="Retry Failed")
+        retry = Gtk.Button(label="Retry Failed", valign=Gtk.Align.CENTER)
         retry.connect("clicked", lambda *_: self.core.transcoder.retry_failed())
         self.queue.set_header_suffix(retry)
         self.add(self.queue)

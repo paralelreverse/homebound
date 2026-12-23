@@ -1,12 +1,12 @@
 [Desktop Entry]
 Name=Mobile Link
-GenericName=Phone Backup
-Comment=Back up your Android phone automatically when you come home
+GenericName=Phone
+Comment=Messages, notifications, files and backups of your Android phone
 Exec=homebound
 Icon=io.github.homebound.Homebound
 Terminal=false
 Type=Application
 Categories=Utility;Archiving;
-Keywords=backup;android;phone;sync;video;photos;
+Keywords=backup;android;phone;sms;messages;notifications;clipboard;homebound;kde connect;sync;video;photos;
 StartupNotify=true
 X-GNOME-UsesNotifications=true
