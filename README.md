@@ -11,7 +11,7 @@ Use your Android phone from your Linux PC, and back it up automatically every ti
   Wi-Fi network your PC is on (no app to open, no button to press).
 * **Phone link**: while the phone is at home, read and write text messages, see and answer
   notifications, see who is calling and silence the phone, browse its files, send files, links and copied
-  text both ways, control its music, and make it ring when you can't find it. All of it also works while
+  text both ways, control its music, and make it ring when you can't find it. Everything you do from the PC also works while
   the phone is locked. No debugging mode, no cloud, no account.
 * **Everything that's reachable** without root: photos, videos, music & recordings, documents,
   downloads, WhatsApp/Telegram media, SD cards, **SMS & MMS, call log, contacts, calendars**, and

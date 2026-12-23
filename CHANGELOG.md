@@ -28,7 +28,8 @@ By claude.
 - 11 new server tests (`linux/tests/test_link.py`).
 - Android 16 emulator against the real server: pairing, connecting by itself, reconnecting after losing Wi-Fi,
   incoming and outgoing SMS, answering, pressing buttons on and dismissing notifications, an incoming call with
-  silencing (the ringtone comes back afterwards), 30 MB and 20 MB files byte-identical, clipboard and sharing both ways.
+  silencing (the ringtone comes back afterwards), 30 MB and 20 MB files byte-identical, clipboard and sharing both ways. Texts, answers, files, clipboard and ringing also with
+  the phone locked by a PIN and its screen off.
 - The desktop app on a virtual screen with a stand-in phone (`linux/tests/gui_smoke.sh`, `fake_phone.py`).
 
 ## 1.1.0 (2026-12-10)
