@@ -3,6 +3,9 @@ closing the window keeps it running in the background."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -12,6 +15,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from .. import ALPHA_TEXT, ALPHA_TITLE, APP_ID, APP_NAME, VERSION  # noqa: E402
 from ..core import HomeboundCore  # noqa: E402
+from ..link import LinkError  # noqa: E402
 from . import background  # noqa: E402
 
 
@@ -29,6 +33,11 @@ class HomeboundApp(Adw.Application):
         Adw.Application.do_startup(self)
         self.core = HomeboundCore()
         self.core.events.listeners.append(self._on_event_thread)
+        self.core.link.listeners.append(lambda *a: GLib.idle_add(self._on_link, *a))
+        self.core.link.enabled = bool(self.core.config.get("alpha_accepted"))
+        downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+        if downloads:
+            self.core.link.download_dir = Path(downloads)
         self.core.start()
         for name, cb, accels in (("quit", self._quit, ["<primary>q"]),
                                  ("about", self._about, []),
@@ -38,6 +47,10 @@ class HomeboundApp(Adw.Application):
             self.add_action(action)
             if accels:
                 self.set_accels_for_action(f"app.{name}", accels)
+        for name, cb in (("page", self._show_page), ("phone", self._ask_phone), ("copy", self._copy), ("open", self._open)):
+            action = Gio.SimpleAction.new(name, GLib.VariantType("s"))
+            action.connect("activate", lambda _a, value, cb=cb: cb(value.get_string()))
+            self.add_action(action)
         # The server must keep running after the window is closed.
         self.hold()
         if self.core.config.get("alpha_accepted"):
@@ -88,6 +101,7 @@ class HomeboundApp(Adw.Application):
         self._alpha_open = False
         if response == "accept":
             self.core.config.update(lambda d: d.update(alpha_accepted=True))
+            self.core.link.enabled = True
             self._set_up_autostart()
         else:
             self.quit()
@@ -106,8 +120,8 @@ class HomeboundApp(Adw.Application):
         about = Adw.AboutDialog(
             application_name=APP_NAME, application_icon=APP_ID, version=VERSION,
             developer_name="Mobile Link contributors", license_type=Gtk.License.GPL_3_0,
-            comments="Backs up your Android phone to this PC whenever it comes home, "
-                     "keeps 4K originals here and gives the phone a small 1080p copy.")
+            comments="Connects your Android phone to this PC: messages, notifications, calls and files, "
+                     "and a backup whenever it comes home.")
         about.present(self.window)
 
     # --------------------------------------------------------- notifications
@@ -122,6 +136,84 @@ class HomeboundApp(Adw.Application):
             n.set_body(message)
             self.send_notification(None, n)  # clicking it activates (opens) the app
         return False
+
+
+    # ------------------------------------------------------------ phone link
+    def _on_link(self, kind, device_id, data):
+        """News from a phone: tells the window, and shows a pop-up when it matters."""
+        if self.window:
+            self.window.on_link(kind, device_id, data)
+        name = next((d["name"] for d in self.core.db.query("SELECT name FROM devices WHERE id=?", (device_id,))), "phone")
+        settings = self.core.config.get("link")
+        if kind == "notification":
+            if data["silent"] or data["repeat"] or not settings["notifications"] or data["package"] in settings["muted_apps"]:
+                return False
+            n = Gio.Notification.new(data["title"] or data["app"])
+            n.set_body("\n".join(t for t in (data["text"][:400], f"{data['app']} · {name}") if t))
+            n.set_default_action_and_target("app.page", GLib.Variant("s", "notifications"))
+            if data["reply"]:
+                n.add_button_with_target(data["reply"], "app.page", GLib.Variant("s", "notifications"))
+            for i, title in enumerate(data["actions"][:2]):
+                n.add_button_with_target(title, "app.phone", GLib.Variant("s", json.dumps(
+                    [device_id, "notification.action", {"key": data["key"], "index": i}])))
+            self.send_notification(f"{device_id}:{data['key']}", n)
+        elif kind == "notification.removed":
+            self.withdraw_notification(f"{device_id}:{data['key']}")
+        elif kind == "call":
+            if data["state"] == "ringing":
+                n = Gio.Notification.new(data["name"] or data["number"] or "Unknown number")
+                n.set_body(f"Is calling · {name}")
+                n.set_priority(Gio.NotificationPriority.URGENT)
+                n.add_button_with_target("Silence", "app.phone", GLib.Variant("s", json.dumps([device_id, "call.silence", {}])))
+                self.send_notification(f"{device_id}:call", n)
+            else:
+                self.withdraw_notification(f"{device_id}:call")
+        elif kind in ("clipboard", "share"):
+            self._text_from_phone(data["text"], name)
+        elif kind == "transfer" and data["state"] == "done" and data.get("shared"):
+            n = Gio.Notification.new(f"File from {name}")
+            n.set_body(Path(data["path"]).name)
+            n.set_default_action_and_target("app.open", GLib.Variant("s", data["path"]))
+            self.send_notification(data["id"], n)
+        return False
+
+    def _text_from_phone(self, text: str, name: str):
+        from .link_pages import shared_link
+        if self.window and self.window.is_active():
+            self.window.get_clipboard().set(text)
+            self.window.toast(f"Text from {name} copied")
+            return
+        # Wayland only lets the app in front use the clipboard, so offer it.
+        n = Gio.Notification.new(f"Text from {name}")
+        n.set_body(text[:300])
+        n.set_default_action_and_target("app.copy", GLib.Variant("s", text))
+        n.add_button_with_target("Copy", "app.copy", GLib.Variant("s", text))
+        if shared_link(text):
+            n.add_button_with_target("Open Link", "app.open", GLib.Variant("s", shared_link(text)))
+        self.send_notification("text", n)
+
+    def _show_page(self, name):
+        self._show()
+        if name in self.window.pages:
+            self.window.show_page(name)
+
+    def _ask_phone(self, what):
+        device_id, type_, fields = json.loads(what)
+        try:
+            self.core.link.send(device_id, type_, **fields)
+        except LinkError:
+            pass                             # it left; its notification is gone as well
+
+    def _copy(self, text):
+        self._show()
+        # The window needs a moment to come to the front before it may use the clipboard.
+        GLib.timeout_add(300, lambda: (self.window.get_clipboard().set(text), self.window.toast("Copied")) and False)
+
+    def _open(self, target):
+        if target.startswith(("https://", "http://")):
+            Gtk.UriLauncher.new(target).launch(self.window, None, None)
+        elif Path(target).is_file():
+            Gtk.FileLauncher.new(Gio.File.new_for_path(target)).launch(self.window, None, None)
 
 
 def run_gui(argv: list[str]) -> int:
