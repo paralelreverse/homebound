@@ -90,7 +90,7 @@ fun MainScreen(activity: MainActivity) {
     fun pair(text: String) {
         val code = PairingCode.parse(text)
         if (code == null) {
-            pairError = "That is not a Mobile Link pairing code."
+            pairError = "That is not a Proto-link pairing code."
             return
         }
         pairBusy = true
@@ -126,8 +126,8 @@ fun MainScreen(activity: MainActivity) {
         ) {
             item {
                 Column {
-                    Text("Mobile Link", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("Connects your phone to your PC and backs it up whenever you come home.",
+                    Text("Proto-link", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("The app that unites all of your devices.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Alpha version: you use it at your own risk",
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
@@ -191,7 +191,7 @@ private fun PairCard(busy: Boolean, error: String?, onCode: (String) -> Unit) {
     }
     var showPaste by remember { mutableStateOf(false) }
     SectionCard("Pair with your PC") {
-        Text("1. Install Mobile Link on your Linux PC and open it.\n" +
+        Text("1. Install Proto-link on your Linux PC and open it.\n" +
             "2. Click “Pair Phone” on the PC.\n" +
             "3. Connect this phone to the same Wi-Fi and scan the QR code.\n\n" +
             "New phone? After pairing you can restore your old phone's backup.")
@@ -205,7 +205,7 @@ private fun PairCard(busy: Boolean, error: String?, onCode: (String) -> Unit) {
                 Button(onClick = {
                     scanner.launch(ScanOptions()
                         .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt("Scan the QR code shown by Mobile Link on your PC")
+                        .setPrompt("Scan the QR code shown by Proto-link on your PC")
                         .setBeepEnabled(false)
                         .setOrientationLocked(false))
                 }) { Text("Scan QR code") }

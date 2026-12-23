@@ -87,7 +87,7 @@ object Sender {
     }
 }
 
-/** "Share" -> Mobile Link in any app. */
+/** "Share" -> Proto-link in any app. */
 class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

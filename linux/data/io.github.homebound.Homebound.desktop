@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Mobile Link
+Name=Proto-link
 GenericName=Phone
-Comment=Messages, notifications, files and backups of your Android phone
+Comment=The app that unites all of your devices
 Exec=homebound
 Icon=io.github.homebound.Homebound
 Terminal=false

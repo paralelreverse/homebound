@@ -114,7 +114,7 @@ object Texts {
             found
         }.orEmpty()
 
-    /** Android itself stores the sent message, because Mobile Link isn't the messaging app. */
+    /** Android itself stores the sent message, because Proto-link isn't the messaging app. */
     @Suppress("DEPRECATION")
     fun send(ctx: Context, number: String, text: String) {
         if (number.isBlank() || text.isBlank()) throw IOException("Nothing to send.")

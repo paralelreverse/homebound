@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Mobile Link</string>
+    <string name="app_name">Proto-link</string>
     <string name="channel_progress">Backup progress</string>
     <string name="channel_results">Results and received files</string>
     <string name="channel_link">Connection to the PC</string>

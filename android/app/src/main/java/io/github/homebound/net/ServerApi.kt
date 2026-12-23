@@ -65,7 +65,7 @@ fun pinnedClient(fingerprint: String, network: Network?, readTimeoutSec: Long = 
         .build()
 }
 
-/** Client for the Mobile Link PC (see docs/PROTOCOL.md). */
+/** Client for the Proto-link PC (see docs/PROTOCOL.md). */
 class ServerApi(
     val host: String,
     val port: Int,

@@ -1,4 +1,4 @@
-# Mobile Link protocol (v1)
+# Proto-link protocol (v1)
 
 All traffic is HTTPS (TLS 1.2+, TLS 1.3 when the phone supports it) on TCP port **47800**.
 The PC uses a self-signed RSA-2048 certificate generated on first start. The phone never

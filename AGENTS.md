@@ -1,4 +1,4 @@
-# Rules for AI agents working on Mobile Link
+# Rules for AI agents working on Proto-link
 
 Several agents may work on this repository at the same time: **Claude Code** (`claude`) and
 **Google Antigravity** (`antigravity`). Antigravity reads this file directly; Claude reads it through

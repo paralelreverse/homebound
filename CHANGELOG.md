@@ -20,7 +20,7 @@ By claude.
 - Phone app: "Send to PC" in Android's share menu.
 
 **Changed**
-- New name: Mobile Link. The ids, the `homebound` command, `homebound://` links and the folders on backup drives
+- New name: Proto-link. The ids, the `homebound` command, `homebound://` links and the folders on backup drives
   keep the old name, so existing pairings and backups go on working.
 - The phone also reacts to joining Wi-Fi when automatic backups are off but the phone link is on.
 

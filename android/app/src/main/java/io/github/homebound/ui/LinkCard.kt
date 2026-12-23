@@ -65,7 +65,7 @@ internal fun LinkCard(settings: Settings, tick: Int, onChanged: () -> Unit) {
             !on -> "Use this phone from your PC while both are on the same Wi-Fi"
             state == Link.State.CONNECTED -> "Connected to ${settings.serverName}"
             state == Link.State.LOOKING -> "Looking for ${settings.serverName}…"
-            else -> "Not connected. Open Mobile Link on the PC."
+            else -> "Not connected. Open Proto-link on the PC."
         }, on) {
             on = it
             settings.linkOn = it

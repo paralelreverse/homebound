@@ -66,13 +66,13 @@ class LinkPage(Adw.Bin):
             return "No phone paired yet", "Choose “Pair a Phone” in the menu and scan the code with the app."
         if not s:
             return (f"{self.win.device_name()} is not connected",
-                    "It connects by itself when it is on the same Wi-Fi as this PC. Open Mobile Link on the "
+                    "It connects by itself when it is on the same Wi-Fi as this PC. Open Proto-link on the "
                     "phone to connect right away.")
         state = s.info.get("features", {}).get(self.feature, True) if self.feature else True
         if state is not True:
             name = FEATURE_NAMES[self.feature]
             return ("Switched off on the phone" if state == "off" else "The phone needs your permission",
-                    f"Open Mobile Link on the phone and {'switch on' if state == 'off' else 'allow'} {name}.")
+                    f"Open Proto-link on the phone and {'switch on' if state == 'off' else 'allow'} {name}.")
         return None
 
     def refresh(self) -> None:

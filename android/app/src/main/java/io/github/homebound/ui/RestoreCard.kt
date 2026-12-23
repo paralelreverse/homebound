@@ -178,7 +178,7 @@ private fun RestoreSteps(state: RestoreState, key: Int, onChanged: () -> Unit) {
             RestoreState.STEP_CALENDAR -> "Calendar" to "Added as separate “(restored)” calendars"
             RestoreState.STEP_CONTACTS -> "Contacts" to "Opens your Contacts app to import them"
             RestoreState.STEP_MESSAGES -> "Messages" to
-                "Android only lets the messaging app write messages, so Mobile Link becomes it for a moment. " +
+                "Android only lets the messaging app write messages, so Proto-link becomes it for a moment. " +
                 "Switch back afterwards."
             else -> "Apps" to state.pendingApps.length().let { n -> "$n app${if (n == 1) "" else "s"}. " } +
                 "Android asks you to confirm each one. " +

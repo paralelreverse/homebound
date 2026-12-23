@@ -22,7 +22,7 @@ trap 'gapplication action $APP quit 2>/dev/null || true; kill $WM ${PHONE:-} 2>/
 start() {
     app >> "$OUT/gui.log" 2>&1 &
     for _ in $(seq 60); do
-        xdotool search --name '^Mobile Link$' > /dev/null 2>&1 && { sleep 4; return; }
+        xdotool search --name '^Proto-link$' > /dev/null 2>&1 && { sleep 4; return; }
         sleep 1
     done
     echo "The window did not open:"; cat "$OUT/gui.log"; exit 1
@@ -68,7 +68,7 @@ xdotool type --delay 40 "On my way"; xdotool key Return; asked '"text": "On my w
 page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones
-xdotool search --name '^Mobile Link$' windowsize --sync 400 700; sleep 2; shot 9-narrow
+xdotool search --name '^Proto-link$' windowsize --sync 400 700; sleep 2; shot 9-narrow
 page messages; shot 10-narrow-messages
 stop
 

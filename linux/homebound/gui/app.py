@@ -90,7 +90,7 @@ class HomeboundApp(Adw.Application):
             return
         self._alpha_open = True
         dialog = Adw.AlertDialog(heading=ALPHA_TITLE, body="\n\n".join(ALPHA_TEXT))
-        dialog.add_response("close", "Close Mobile Link")
+        dialog.add_response("close", "Close Proto-link")
         dialog.add_response("accept", "I Understand and Accept")
         dialog.set_response_appearance("accept", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_close_response("close")
@@ -119,9 +119,9 @@ class HomeboundApp(Adw.Application):
     def _about(self, *_):
         about = Adw.AboutDialog(
             application_name=APP_NAME, application_icon=APP_ID, version=VERSION,
-            developer_name="Mobile Link contributors", license_type=Gtk.License.GPL_3_0,
-            comments="Connects your Android phone to this PC: messages, notifications, calls and files, "
-                     "and a backup whenever it comes home.")
+            developer_name="Proto-link contributors", license_type=Gtk.License.GPL_3_0,
+            comments="The app that unites all of your devices: your phone's messages, notifications, calls and "
+                     "files on this PC, and a backup whenever it comes home.")
         about.present(self.window)
 
     # --------------------------------------------------------- notifications

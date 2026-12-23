@@ -58,7 +58,7 @@ class LivePhone:
                 answer = self.answers.get(m["type"])
                 if answer:
                     self.event("reply", to=m["id"], **answer(m))
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError):  # http.client, when the connection is cut
             pass
         self.ended.set()
 
@@ -107,6 +107,7 @@ class PhoneLink(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def setUp(self):
+        wait_for(lambda: not self.core.link.connected(), "the phones of the test before to be gone")
         self.seen.clear()
         self.phone = LivePhone(self.a)
         self.link = self.core.link

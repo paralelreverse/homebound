@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Mobile Link"
+rootProject.name = "Proto-link"
 include(":app")

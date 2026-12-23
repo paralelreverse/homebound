@@ -150,7 +150,7 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Components Android requires of a default SMS app. Mobile Link is one only briefly, to restore messages. -->
+        <!-- Components Android requires of a default SMS app. Proto-link is one only briefly, to restore messages. -->
         <receiver
             android:name=".restore.SmsDeliverReceiver"
             android:exported="true"

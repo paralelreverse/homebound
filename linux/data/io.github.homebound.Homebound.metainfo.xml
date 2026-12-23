@@ -3,14 +3,14 @@
   <id>io.github.homebound.Homebound</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>Mobile Link</name>
-  <summary>Use and back up your phone from your PC</summary>
+  <name>Proto-link</name>
+  <summary>The app that unites all of your devices</summary>
   <developer id="io.github.homebound">
-    <name>Mobile Link contributors</name>
+    <name>Proto-link contributors</name>
   </developer>
   <description>
     <p>
-      Pair your Android phone once. While it is at home you can read and answer its messages and
+      Proto-link is the app that unites all of your devices. Pair your Android phone once. While it is at home you can read and answer its messages and
       notifications here, see who is calling, copy files and text both ways, control its music and make it ring.
     </p>
     <p>
@@ -46,7 +46,7 @@
   <releases>
     <release version="1.2.0" date="2026-12-23">
       <description>
-        <p>New name: Mobile Link (before: Homebound). Phone link: messages, notifications, calls, files, clipboard, music and "find my phone" from the PC. The window has a sidebar.</p>
+        <p>New name: Proto-link (before: Homebound). Phone link: messages, notifications, calls, files, clipboard, music and "find my phone" from the PC. The window has a sidebar.</p>
       </description>
     </release>
     <release version="1.1.0" date="2026-12-10">

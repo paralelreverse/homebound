@@ -168,7 +168,7 @@ _SHA256_DIGESTINFO = bytes.fromhex("3031300d060960864801650304020105000420")
 
 def _name(common_name: str) -> bytes:
     return _seq(
-        _set(_seq(_oid(OID_ORG), _utf8("Mobile Link"))),
+        _set(_seq(_oid(OID_ORG), _utf8("Proto-link"))),
         _set(_seq(_oid(OID_CN), _utf8(common_name))),
     )
 
@@ -234,7 +234,7 @@ def fingerprint_of_pem(cert_pem: str) -> str:
     return hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert_pem)).hexdigest()
 
 
-def ensure_certificate(directory: Path, common_name: str = "Mobile Link server") -> tuple[Path, Path, str]:
+def ensure_certificate(directory: Path, common_name: str = "Proto-link server") -> tuple[Path, Path, str]:
     """Create (once) and return (cert_path, key_path, sha256_fingerprint_hex)."""
     directory.mkdir(parents=True, exist_ok=True)
     cert_path = directory / "server-cert.pem"
