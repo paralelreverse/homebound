@@ -72,7 +72,9 @@ xdotool search --name '^Proto-link$' windowsize --sync 400 700; sleep 2; shot 9-
 page messages; shot 10-narrow-messages
 stop
 
-if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|Gtk-WARNING|Adwaita-WARNING|from markup|refresh failed' "$OUT/gui.log"; then
+# The two exceptions are missing services of the test machine, not of the app.
+if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|Gtk-WARNING|Adwaita-WARNING|from markup|refresh failed' "$OUT/gui.log" \
+        | grep -vE 'accessibility bus|portal monitor'; then
     cat "$OUT/gui.log"; exit 1
 fi
 echo "GUI smoke test passed"
