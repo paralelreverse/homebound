@@ -29,6 +29,7 @@ enum class LinkFeature(val key: String, val label: String, val about: String) {
     CALLS("calls", "Calls", "See who is calling and silence the phone"),
     FILES("files", "Files", "Browse this phone's files on the PC"),
     MEDIA("media", "Music", "Control what is playing"),
+    DEVICES("devices", "Connected devices", "Show headphones, watches and others connected to this phone on the PC"),
     CLIPBOARD("clipboard", "Clipboard", "Text copied on the PC can be sent here"),
     RING("ring", "Find my phone", "Let the PC make this phone ring"),
 }

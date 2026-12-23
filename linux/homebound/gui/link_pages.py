@@ -132,6 +132,10 @@ class OverviewPage(LinkPage):
             do.add(row)
         page.add(do)
 
+        self.devices = Adw.PreferencesGroup(title="Connected to the phone", visible=False)
+        self.devices_section = Section(self.devices)
+        page.add(self.devices)
+
         self.media = Adw.PreferencesGroup(title="Playing on the phone", visible=False)
         self.media_section = Section(self.media)
         page.add(self.media)
@@ -173,9 +177,21 @@ class OverviewPage(LinkPage):
             self.call_row.set_title(who)
             self.call_row.set_subtitle("Is calling" if s.call["state"] == "ringing" else "Talking on the phone")
             self.silence.set_visible(s.call["state"] == "ringing")
+        self.devices.set_visible(bool(s.devices))
+        self.devices_section.rebuild(repr(s.devices), lambda: [self._device(d) for d in s.devices])
         self.media.set_visible(bool(s.media))
         self.media_section.rebuild(repr(s.media), lambda: [self._player(p) for p in s.media])
         self._refresh_files()
+
+    @staticmethod
+    def _device(d: dict):
+        icon = {"headphones": "audio-headphones-symbolic", "headset": "audio-headset-symbolic", "speaker": "audio-speakers-symbolic",
+                "keyboard": "input-keyboard-symbolic", "mouse": "input-mouse-symbolic", "gamepad": "input-gaming-symbolic",
+                "computer": "computer-symbolic"}.get(d["kind"], "bluetooth-active-symbolic")
+        row = action_row(d["name"], "", icon)
+        if d["battery"] is not None:
+            row.add_suffix(Gtk.Label(label=f"Battery {d['battery']} %", css_classes=["dim-label"]))
+        return row
 
     def _player(self, p: dict):
         row = action_row(str(p.get("title", "")), " · ".join(str(p[k]) for k in ("artist", "app") if p.get(k)),

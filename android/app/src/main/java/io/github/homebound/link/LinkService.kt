@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -177,6 +179,7 @@ class LinkService : Service() {
     private fun announce() {
         Link.send(info())
         battery?.let { sendBattery(it) }
+        sendDevices()
         NotificationMirror.instance?.sendAll()
     }
 
@@ -245,7 +248,11 @@ class LinkService : Service() {
         ContextCompat.registerReceiver(this, receiver, IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(TelephonyManager.ACTION_PHONE_STATE_CHANGED)
-        }, ContextCompat.RECEIVER_EXPORTED)  // both are sent by the system only
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(Bluetooth.BATTERY_CHANGED)
+        }, ContextCompat.RECEIVER_EXPORTED)  // all are sent by the system only
         // Without the permission this fails; info() then tells the PC why there are no messages.
         runCatching { contentResolver.registerContentObserver(Uri.parse("content://mms-sms/"), true, smsObserver) }
         val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -284,10 +291,25 @@ class LinkService : Service() {
                     main.removeCallbacksAndMessages(callToken)
                     main.postDelayed({ onCall(state) }, callToken, 300)
                 }
+                BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
+                BluetoothAdapter.ACTION_STATE_CHANGED, Bluetooth.BATTERY_CHANGED -> {
+                    // Headphones report in several steps; name and battery come a moment later.
+                    main.removeCallbacksAndMessages(devicesToken)
+                    main.postDelayed({ sendDevices() }, devicesToken, 1500)
+                }
             }
         }
     }
     private val callToken = Any()
+    private val devicesToken = Any()
+
+    private fun sendDevices() {
+        if (!Link.isConnected || jobs.isShutdown) return
+        jobs.execute {
+            val list = if (settings.linkEnabled(LinkFeature.DEVICES)) Bluetooth.connected(this) else JSONArray()
+            Link.send(Link.event("devices").put("items", list))
+        }
+    }
 
     private fun sendBattery(b: Pair<Int, Boolean>) =
         Link.send(Link.event("battery").put("level", b.first).put("charging", b.second))
@@ -342,6 +364,7 @@ object LinkPermissions {
     fun runtime(f: LinkFeature): List<String> = when (f) {
         LinkFeature.MESSAGES -> listOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS)
         LinkFeature.CALLS -> listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS)
+        LinkFeature.DEVICES -> Bluetooth.permissions()
         else -> emptyList()
     }
 

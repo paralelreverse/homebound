@@ -13,8 +13,8 @@ By claude.
 
 **Added**
 - Phone link: what KDE Connect is used for, inside this app and over the pairing it already has. Text messages,
-  notifications with replies and buttons, calls, files both ways, clipboard, links, music, battery and "find my
-  phone". Described in `docs/PROTOCOL.md`. Written from scratch; no KDE Connect code is included.
+  notifications with replies and buttons, calls, files both ways, clipboard, links, music, battery, the headphones and
+  watches connected to the phone, and "find my phone". Described in `docs/PROTOCOL.md`. Written from scratch; no KDE Connect code is included.
 - Desktop app: a sidebar, the pages Overview, Messages, Notifications and Files, pop-ups for the phone's
   notifications (can be switched off per app), and dropping files on the window to send them.
 - Phone app: "Send to PC" in Android's share menu.
@@ -25,7 +25,7 @@ By claude.
 - The phone also reacts to joining Wi-Fi when automatic backups are off but the phone link is on.
 
 **Tested**
-- 11 new server tests (`linux/tests/test_link.py`).
+- 12 new server tests (`linux/tests/test_link.py`).
 - Android 16 emulator against the real server: pairing, connecting by itself, reconnecting after losing Wi-Fi,
   incoming and outgoing SMS, answering, pressing buttons on and dismissing notifications, an incoming call with
   silencing (the ringtone comes back afterwards), 30 MB and 20 MB files byte-identical, clipboard and sharing both ways. Texts, answers, files, clipboard and ringing also with

@@ -19,6 +19,14 @@ from ..link import LinkError  # noqa: E402
 from . import background  # noqa: E402
 
 
+# ProtOS shows the phone and its headphones, watch and so on in the corner panel. It asks here.
+DEVICES_PATH = "/io/github/homebound/Devices"
+DEVICES = Gio.DBusNodeInfo.new_for_xml("""<node><interface name="io.github.homebound.Devices">
+  <method name="List"><arg type="s" direction="out"/></method>
+  <signal name="Changed"/>
+</interface></node>""").interfaces[0]
+
+
 class HomeboundApp(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
@@ -27,6 +35,17 @@ class HomeboundApp(Adw.Application):
         self._alpha_open = False
         self.add_main_option("background", ord("b"), GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Start without opening a window", None)
+
+    # ---------------------------------------------------------- for the desktop
+    def do_dbus_register(self, connection, object_path):
+        if not Adw.Application.do_dbus_register(self, connection, object_path):
+            return False
+        connection.register_object(DEVICES_PATH, DEVICES, self._on_devices_call, None, None)
+        return True
+
+    def _on_devices_call(self, _connection, _sender, _path, _interface, _method, _args, invocation):
+        phones = self.core.link.overview() if self.core else []
+        invocation.return_value(GLib.Variant("(s)", (json.dumps(phones),)))
 
     # ------------------------------------------------------------ lifecycle
     def do_startup(self):
@@ -143,6 +162,8 @@ class HomeboundApp(Adw.Application):
         """News from a phone: tells the window, and shows a pop-up when it matters."""
         if self.window:
             self.window.on_link(kind, device_id, data)
+        if kind in ("connected", "disconnected", "battery", "devices") and self.get_dbus_connection():
+            self.get_dbus_connection().emit_signal(None, DEVICES_PATH, DEVICES.name, "Changed", None)
         name = next((d["name"] for d in self.core.db.query("SELECT name FROM devices WHERE id=?", (device_id,))), "phone")
         settings = self.core.config.get("link")
         if kind == "notification":

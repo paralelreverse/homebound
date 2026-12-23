@@ -43,6 +43,10 @@ def unique_path(folder: Path, name: str) -> Path:
     return path
 
 
+def _percent(value) -> int | None:
+    return value if isinstance(value, int) and 0 <= value <= 100 else None
+
+
 class Session:
     """One connected phone."""
 
@@ -52,6 +56,7 @@ class Session:
         self.since = time.time()
         self.info: dict = {}                 # features the phone offers and what it still lacks permission for
         self.battery: dict | None = None
+        self.devices: list[dict] = []        # Bluetooth devices connected to the phone
         self.media: list[dict] = []
         self.call: dict | None = None
         self.notifications: collections.OrderedDict[str, dict] = collections.OrderedDict()
@@ -77,6 +82,13 @@ class LinkManager:
     def session(self, device_id: str) -> Session | None:
         with self._lock:
             return self._sessions.get(device_id)
+
+    def overview(self) -> list[dict]:
+        """The connected phones and what is connected to them, for the desktop's own device list."""
+        with self._lock:
+            sessions = list(self._sessions.values())
+        return [{"id": s.device_id, "name": s.name, "battery": s.battery["level"] if s.battery else None,
+                 "devices": s.devices} for s in sessions]
 
     def connected(self) -> list[str]:
         with self._lock:
@@ -209,6 +221,12 @@ class LinkManager:
     def _on_battery(self, s: Session, e: dict):
         s.battery = {"level": int(e.get("level", 0)), "charging": bool(e.get("charging"))}
         self._emit("battery", s.device_id, s.battery)
+
+    def _on_devices(self, s: Session, e: dict):
+        items = e.get("items")
+        s.devices = [{"name": str(d["name"])[:100], "kind": str(d.get("kind", ""))[:20], "battery": _percent(d.get("battery"))}
+                     for d in (items if isinstance(items, list) else [])[:20] if isinstance(d, dict) and d.get("name")]
+        self._emit("devices", s.device_id)
 
     def _on_media(self, s: Session, e: dict):
         s.media = [p for p in e.get("players", []) if isinstance(p, dict)][:10]

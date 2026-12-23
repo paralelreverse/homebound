@@ -150,6 +150,14 @@ class PhoneLink(unittest.TestCase):
             self.link._on_notification(s, {**n, "key": f"many{i}"})
         self.assertEqual(len(s.notifications), 200)
 
+    def test_devices_of_the_phone(self):
+        self.phone.event("battery", level=82, charging=False)
+        self.phone.event("devices", items=[{"name": "Buds", "kind": "headset", "battery": 55}, {"name": "Watch", "battery": "full"},
+                                           {"kind": "mouse"}, "nonsense"])
+        want = [{"name": "Buds", "kind": "headset", "battery": 55}, {"name": "Watch", "kind": "", "battery": None}]
+        self.assertEqual(self.link.overview()[0]["devices"], want)
+        self.assertEqual(self.link.overview()[0]["battery"], 82)
+
     def test_requests(self):
         self.phone.answers["sms.threads"] = lambda m: {"threads": [{"id": 7, "name": "Ana"}]}
         self.assertEqual(self.link.request(self.a_id, "sms.threads")["threads"][0]["id"], 7)

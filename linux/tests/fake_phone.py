@@ -75,8 +75,9 @@ def main(uri: str, asked: str) -> None:
         **{k: (lambda m: {}) for k in ("sms.send", "ring", "clipboard", "media", "call.silence", "notification.reply",
                                        "notification.action", "notification.dismiss")},
     })
-    live.event("info", features={k: True for k in ("notifications", "messages", "calls", "files", "media", "clipboard", "ring")})
+    live.event("info", features={k: True for k in ("notifications", "messages", "calls", "files", "media", "devices", "clipboard", "ring")})
     live.event("battery", level=82, charging=False)
+    live.event("devices", items=[{"name": "Galaxy Buds2 Pro", "kind": "headset", "battery": 55}, {"name": "Fossil Q", "kind": "watch"}])
     live.event("icon", package="org.mail", png=png(200, 70, 60))
     live.event("icon", package="org.chat", png=png(60, 140, 90))
     live.event("notifications", items=NOTIFICATIONS)

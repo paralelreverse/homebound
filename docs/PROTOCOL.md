@@ -122,8 +122,9 @@ Messages from the PC have a `type`, and an `id` when an answer is expected. The 
 
 | Phone → PC | Fields |
 |---|---|
-| `info` | `features: {notifications, messages, calls, files, media, clipboard, ring}`: `true`, `"off"` or `"permission"` (still missing) |
+| `info` | `features: {notifications, messages, calls, files, media, devices, clipboard, ring}`: `true`, `"off"` or `"permission"` (still missing) |
 | `battery` | `level`, `charging` |
+| `devices` | `items: [{name, kind, battery}]`: what is connected to the phone by Bluetooth. `kind`: headphones, headset, speaker, watch, glasses, keyboard, mouse, gamepad, computer or empty; `battery` in percent, if known |
 | `notifications` | `items`: all current ones, after connecting |
 | `notification`, `notification.removed` | `key, package, app, title, text, time, silent, dismissable, reply, actions` / `key` |
 | `icon` | `package`, `png` (base64), once per connection |
@@ -134,6 +135,13 @@ Messages from the PC have a `type`, and an `id` when an answer is expected. The 
 
 Dates are milliseconds. Each feature can be switched off on the phone, which then refuses it. The PC keeps
 messages and notifications only in memory. The phone deletes nothing on request of the PC.
+
+### For the desktop
+
+The desktop app answers on the session bus: `io.github.homebound.Homebound`, object `/io/github/homebound/Devices`,
+interface `io.github.homebound.Devices`. `List()` returns JSON: `[{id, name, battery, devices: [{name, kind, battery}]}]`,
+one entry for each connected phone. The signal `Changed` says that it is worth asking again. ProtOS shows this in its
+corner panel.
 
 ## Admin page (optional, TCP 47802)
 

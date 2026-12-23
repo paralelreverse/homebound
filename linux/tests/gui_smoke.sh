@@ -63,6 +63,8 @@ for _ in $(seq 20); do grep -q connected "$OUT/phone.log" && break; sleep 1; don
 grep -q connected "$OUT/phone.log" || { cat "$OUT/phone.log"; fail "the stand-in phone could not connect"; }
 sleep 3
 page overview; shot 4-overview
+gdbus call --session -d $APP -o /io/github/homebound/Devices -m io.github.homebound.Devices.List | tee "$OUT/devices.txt"
+grep -q 'Galaxy Buds2 Pro.*"battery": 55' "$OUT/devices.txt" || fail "the desktop does not get the phone's devices"
 page messages; asked '"sms.threads"'; click 330 215 2; asked '"sms.messages"'; shot 5-messages
 xdotool type --delay 40 "On my way"; xdotool key Return; asked '"text": "On my way"'
 page notifications; shot 6-notifications
