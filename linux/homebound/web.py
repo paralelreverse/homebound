@@ -340,7 +340,7 @@ def start_admin_server(core, port: int) -> AdminServer:
 # --------------------------------------------------------------------- page
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Homebound</title>
+<title>Mobile Link</title>
 <style>
 :root{--bg:#f6f5f4;--card:#fff;--fg:#1e1e1e;--dim:#6b6b6b;--line:#e3e1de;--acc:#3a6ea5;--ok:#2e7d32;--bad:#c62828;--warn:#a36200}
 @media (prefers-color-scheme:dark){:root{--bg:#1d1d1f;--card:#2a2a2d;--fg:#eee;--dim:#a0a0a6;--line:#3a3a3e;--acc:#78aee6;--ok:#7bc47f;--bad:#ef7a7a;--warn:#e6b35c}}
@@ -372,11 +372,11 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
 </style></head><body>
 <div id="alpha" role="dialog" aria-modal="true" aria-labelledby="alphaT" hidden><div class="card"><h2 id="alphaT"></h2><div id="alphaB"></div><button class="b" id="alphaOk">I understand and accept</button></div></div>
 <div id="alphaBar"></div>
-<header><div><h1>Homebound</h1><div class="sub" id="srv"></div></div>
+<header><div><h1>Mobile Link</h1><div class="sub" id="srv"></div></div>
 <nav><button data-p="phones" class="on">Phones</button><button data-p="storage">Storage</button><button data-p="videos">Videos</button><button data-p="activity">Activity</button></nav></header>
 <main>
 <section id="phones" class="on">
- <div class="card"><h2>Pair a phone</h2><p class="d">Install Homebound on the phone, join the same Wi-Fi as this server, then scan the code.</p>
+ <div class="card"><h2>Pair a phone</h2><p class="d">Install Mobile Link on the phone, join the same Wi-Fi as this server, then scan the code.</p>
   <label class="sw"><input type="checkbox" id="pairRestore"> This is a new phone that should restore another phone's backup</label>
   <div style="margin-top:10px"><button class="b" id="pairBtn">Show pairing code</button></div><div id="qr"></div></div>
  <div class="card"><h2>Paired phones</h2><div id="devs"></div></div>

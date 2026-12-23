@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=Homebound
+Name=Mobile Link
 GenericName=Phone Backup
 Comment=Back up your Android phone automatically when you come home
 Exec=homebound

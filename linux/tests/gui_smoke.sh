@@ -13,7 +13,7 @@ trap 'flatpak kill $APP 2>/dev/null || true; kill $WM 2>/dev/null || true' EXIT
 start() {
     flatpak run --env=GSK_RENDERER=cairo $APP >> "$OUT/gui.log" 2>&1 &
     for _ in $(seq 60); do
-        xdotool search --name '^Homebound$' > /dev/null 2>&1 && { sleep 4; return; }
+        xdotool search --name '^Mobile Link$' > /dev/null 2>&1 && { sleep 4; return; }
         sleep 1
     done
     echo "The window did not open:"; cat "$OUT/gui.log"; exit 1

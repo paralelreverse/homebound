@@ -1,4 +1,4 @@
-# Homebound backup server for TrueNAS SCALE / any Docker host.
+# Mobile Link backup server for TrueNAS SCALE / any Docker host.
 #
 # Build from the repository root:
 #   docker build -t homebound:1.1.0 -f truenas/Dockerfile .

@@ -317,7 +317,7 @@ class LinkManager:
         return t
 
     def announce(self, dev: dict, name: str, size: int) -> dict:
-        """The phone wants to send a file on its own ("Share" -> Homebound)."""
+        """The phone wants to send a file on its own ("Share" -> Mobile Link)."""
         return self._transfer(dev["id"], "in", str(name or "file")[:300], max(0, int(size or 0)), folder=None,
                               shared=True)
 

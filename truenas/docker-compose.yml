@@ -1,4 +1,4 @@
-# Homebound on TrueNAS SCALE (24.10 "Electric Eel" or newer):
+# Mobile Link on TrueNAS SCALE (24.10 "Electric Eel" or newer):
 #   Apps > Discover Apps > ⋮ > Install via YAML, paste this file and edit the marked lines.
 # Also works with plain `docker compose up -d` on any Linux server.
 # See truenas/README.md for the full walkthrough.

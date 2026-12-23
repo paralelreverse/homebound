@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * Writes sms.xml (SMS Backup & Restore layout) back into the phone's message store.
- * Android only lets the default SMS app do that, so the UI makes Homebound the default
+ * Android only lets the default SMS app do that, so the UI makes Mobile Link the default
  * messaging app for the duration and then asks the user to switch back.
  */
 object SmsRestore {

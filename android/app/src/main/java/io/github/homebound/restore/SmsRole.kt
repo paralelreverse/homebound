@@ -15,7 +15,7 @@ import android.provider.Telephony
 import android.widget.Toast
 
 /**
- * Only the default SMS app may write messages.  To restore them Homebound briefly becomes the
+ * Only the default SMS app may write messages.  To restore them Mobile Link briefly becomes the
  * default SMS app (Android requires these components for that), then hands the role back.
  */
 object SmsRole {
@@ -35,7 +35,7 @@ object SmsRole {
             .firstOrNull { it != ctx.packageName }
     }
 
-    /** Intent that asks the user to make Homebound the default SMS app. */
+    /** Intent that asks the user to make Mobile Link the default SMS app. */
     fun requestIntent(ctx: Context): Intent {
         if (!isDefault(ctx)) RestoreState(ctx).previousSmsApp = currentSmsApp(ctx) ?: ""
         return if (Build.VERSION.SDK_INT >= 29) {
@@ -61,7 +61,7 @@ object SmsRole {
     }
 }
 
-/** Stores SMS that arrive while Homebound is (briefly) the default SMS app, so none are lost. */
+/** Stores SMS that arrive while Mobile Link is (briefly) the default SMS app, so none are lost. */
 class SmsDeliverReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
@@ -98,7 +98,7 @@ class RespondViaMessageService : Service() {
 class ComposeRedirectActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Toast.makeText(this, "Homebound can't send messages. Switch your default messaging app back " +
+        Toast.makeText(this, "Mobile Link can't send messages. Switch your default messaging app back " +
             "(Settings › Apps › Default apps › SMS app).", Toast.LENGTH_LONG).show()
         for (i in SmsRole.giveBackIntents(this)) if (runCatching { startActivity(i) }.isSuccess) break
         finish()

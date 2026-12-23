@@ -1,6 +1,6 @@
-# Homebound on TrueNAS SCALE
+# Mobile Link on TrueNAS SCALE
 
-This runs the Homebound backup server as a TrueNAS app (a Docker container). It has no desktop
+This runs the Mobile Link backup server as a TrueNAS app (a Docker container). It has no desktop
 window. Instead it has a **browser admin page** at `https://<nas-address>:47802` where you pair
 phones, choose datasets, and watch backups and video conversions.
 
@@ -25,7 +25,7 @@ read/write/execute for the owner, and apply recursively. The container runs as t
 
 ## 2. Build the image on the NAS
 
-TrueNAS doesn't ship this image, so you build it once (and again after updating Homebound).
+TrueNAS doesn't ship this image, so you build it once (and again after updating Mobile Link).
 In **System › Shell** (or over SSH as an admin user):
 
 ```sh
@@ -71,7 +71,7 @@ Open `https://<nas-address>:47802` and sign in as **admin** with your password. 
 about the certificate because it's self-signed: that's expected. Phones don't depend on it, they pin
 the certificate's fingerprint when pairing.
 
-* **Phones › Pair a phone** shows a QR code. Scan it with the Homebound app on the phone.
+* **Phones › Pair a phone** shows a QR code. Scan it with the Mobile Link app on the phone.
   Tick *This is a new phone that should restore another phone's backup* first if that's the plan.
   (Or later: the phone's *May restore other phones' backups* switch.)
 * **Storage**: the datasets from `HOMEBOUND_LOCATIONS` are already added. Choose which one stores

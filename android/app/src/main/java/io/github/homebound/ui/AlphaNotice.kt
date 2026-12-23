@@ -26,12 +26,12 @@ fun AlphaNotice(onAccept: () -> Unit, onClose: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         ) {
-            Text("Homebound is in its alpha stage", style = MaterialTheme.typography.headlineMedium,
+            Text("Mobile Link is in its alpha stage", style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold)
             Text("This is an early test version. It may have bugs that lose, damage or overwrite your files, " +
                 "messages or other data. Keep a separate backup of anything you can't afford to lose.",
                 style = MaterialTheme.typography.bodyLarge)
-            Text("You test and use Homebound entirely at your own risk. Any liability for what happens while you " +
+            Text("You test and use Mobile Link entirely at your own risk. Any liability for what happens while you " +
                 "use it, including lost data, is strictly yours. The developers are not responsible.",
                 style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Button(onClick = onAccept, modifier = Modifier.fillMaxWidth()) { Text("I understand and accept") }

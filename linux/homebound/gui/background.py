@@ -68,5 +68,5 @@ def _desktop_file(enabled: bool) -> None:
     exe = shutil.which("homebound") or f"{sys.executable} -m homebound"
     base.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        "[Desktop Entry]\nType=Application\nName=Homebound\n"
+        "[Desktop Entry]\nType=Application\nName=Mobile Link\n"
         f"Exec={exe} --background\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n")

@@ -1,4 +1,4 @@
-# Homebound
+# Mobile Link
 
 Back up your Android phone to your Linux PC automatically, every time you come home.
 
@@ -45,13 +45,13 @@ Back up your Android phone to your Linux PC automatically, every time you come h
 Download both files from the [Releases page](https://github.com/paralelreverse/homebound/releases)
 (while this repository is private, only people with access to it can, signed in to GitHub):
 
-* **Phone** (Android 8 or newer): open `Homebound-<version>.apk` on the phone and allow your browser or
+* **Phone** (Android 8 or newer): open `MobileLink-<version>.apk` on the phone and allow your browser or
   file manager to install apps when Android asks. Newer versions install over older ones and keep the
   pairing. A debug build you made yourself has to be uninstalled first, because it's signed with another key.
 * **Linux PC** (64-bit Intel/AMD):
 
   ```sh
-  flatpak install --user ./Homebound-<version>-x86_64.flatpak
+  flatpak install --user ./MobileLink-<version>-x86_64.flatpak
   flatpak run io.github.homebound.Homebound
   ```
 
@@ -106,7 +106,7 @@ flatpak build-bundle repo homebound.flatpak io.github.homebound.Homebound
    login (through the XDG Background portal).
 
 Each location gets a small `.homebound-location` marker file. If a drive is unplugged its mount point
-has no marker, so Homebound never writes into the empty mount point by mistake. It uses the next drive
+has no marker, so Mobile Link never writes into the empty mount point by mistake. It uses the next drive
 instead and shows the location as *offline*.
 
 **Drives mounted somewhere else** than `/media`, `/run/media`, `/mnt` or your home folder need one extra permission:
@@ -219,7 +219,7 @@ Requires Android 8.0 or newer.
 
 ### Setup on the phone
 
-1. Open Homebound and tap **Scan QR code** (or *Paste code* with the code from the PC).
+1. Open Mobile Link and tap **Scan QR code** (or *Paste code* with the code from the PC).
 2. Allow the permissions the app lists:
    * **All files access**: read everything on internal storage and SD cards, and replace videos with
      their small copy.
@@ -254,7 +254,7 @@ Requires Android 8.0 or newer.
 
 ### Onto a new phone (or the same one after a reset)
 
-1. Install Homebound on the new phone and pair it. On the PC, tick **"This is a new phone that should
+1. Install Mobile Link on the new phone and pair it. On the PC, tick **"This is a new phone that should
    restore another phone's backup"** before showing the code (or flip **Restore others** next to the
    phone afterwards; on the command line `homebound pair --restore` / `allow-restore`). A phone can
    always restore its *own* backup; other phones' backups need this permission.
@@ -271,7 +271,7 @@ Requires Android 8.0 or newer.
      come back as local calendars named "… (restored)"; Google/Exchange calendars also return by
      signing in to the account.
    * **Contacts** open in your Contacts app's import.
-   * **Messages**: only the default SMS app may write messages, so Homebound asks to become it for a
+   * **Messages**: only the default SMS app may write messages, so Mobile Link asks to become it for a
      moment, restores SMS and MMS (skipping ones already there), then **Switch back** opens your
      messaging app, which asks to be the default again.
    * **Apps**: apps you installed yourself (not system apps) that are missing or older on the new

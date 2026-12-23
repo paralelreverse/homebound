@@ -77,7 +77,7 @@ class HomeboundApp(Adw.Application):
             return
         self._alpha_open = True
         dialog = Adw.AlertDialog(heading=ALPHA_TITLE, body="\n\n".join(ALPHA_TEXT))
-        dialog.add_response("close", "Close Homebound")
+        dialog.add_response("close", "Close Mobile Link")
         dialog.add_response("accept", "I Understand and Accept")
         dialog.set_response_appearance("accept", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_close_response("close")
@@ -105,7 +105,7 @@ class HomeboundApp(Adw.Application):
     def _about(self, *_):
         about = Adw.AboutDialog(
             application_name=APP_NAME, application_icon=APP_ID, version=VERSION,
-            developer_name="Homebound contributors", license_type=Gtk.License.GPL_3_0,
+            developer_name="Mobile Link contributors", license_type=Gtk.License.GPL_3_0,
             comments="Backs up your Android phone to this PC whenever it comes home, "
                      "keeps 4K originals here and gives the phone a small 1080p copy.")
         about.present(self.window)

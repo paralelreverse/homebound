@@ -122,7 +122,7 @@ class MainWindow(Adw.ApplicationWindow):
         header.set_title_widget(Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.WIDE))
         menu = Gio.Menu()
         menu.append("Pair a Phone", "app.pair")
-        menu.append("About Homebound", "app.about")
+        menu.append("About Mobile Link", "app.about")
         menu.append("Quit and Stop Receiving Backups", "app.quit")
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True,
                                        tooltip_text="Main menu"))
@@ -182,7 +182,7 @@ class PairingDialog(Adw.Dialog):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
                       margin_top=12, margin_bottom=24, margin_start=24, margin_end=24)
         steps = Gtk.Label(wrap=True, xalign=0, label=(
-            "1. Install Homebound on your Android phone\n"
+            "1. Install Mobile Link on your Android phone\n"
             "2. Connect the phone to the same Wi-Fi network as this PC\n"
             "3. Open the app and tap “Scan QR code”"))
         box.append(steps)
@@ -397,7 +397,7 @@ class StoragePage(Adw.PreferencesPage):
         safety.add(self.mirror_row)
         self.free_row = Adw.SpinRow.new_with_range(0, 5000, 1)
         self.free_row.set_title("Keep free on each drive (GB)")
-        self.free_row.set_subtitle("Homebound never fills a drive beyond this")
+        self.free_row.set_subtitle("Mobile Link never fills a drive beyond this")
         self.free_row.set_value(float(self.core.config.get("min_free_gb", 5)))
         self.free_row.connect("notify::value", self._on_free)
         safety.add(self.free_row)

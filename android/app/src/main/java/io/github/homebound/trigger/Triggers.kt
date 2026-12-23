@@ -25,6 +25,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.github.homebound.backup.BackupWorker
 import io.github.homebound.data.Settings
+import io.github.homebound.link.Link
 import java.util.concurrent.TimeUnit
 
 /**
@@ -54,11 +55,12 @@ object Triggers {
 
     fun setup(ctx: Context) {
         val settings = Settings(ctx)
+        Link.setup(ctx)
+        if (settings.wantsWifi) registerWifiCallback(ctx)
         if (!settings.isPaired || !settings.autoBackup) {
             cancelAutomatic(ctx)
             return
         }
-        registerWifiCallback(ctx)
         val periodic = PeriodicWorkRequestBuilder<BackupWorker>(1, TimeUnit.HOURS)
             .setConstraints(constraints(settings))
             .build()
@@ -67,6 +69,7 @@ object Triggers {
 
     fun cancelAutomatic(ctx: Context) {
         WorkManager.getInstance(ctx).cancelUniqueWork(WORK_PERIODIC)
+        if (Settings(ctx).wantsWifi) return  // the phone link still uses the Wi-Fi trigger
         WorkManager.getInstance(ctx).cancelUniqueWork(WORK_REARM)
         runCatching {
             ctx.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(wifiIntent(ctx))
@@ -121,13 +124,15 @@ object Triggers {
 class WifiReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val settings = Settings(context)
-        if (!settings.isPaired || !settings.autoBackup) return
+        if (!settings.wantsWifi) return
         Triggers.scheduleRearm(context)
         val network = IntentCompat.getParcelableExtra(intent, ConnectivityManager.EXTRA_NETWORK, Network::class.java)
         val id = network?.toString() ?: ""
         // Same connection as last time: this is a re-arm firing while we're still on that Wi-Fi.
         if (id.isNotEmpty() && id == settings.lastWifiNetwork) return
         settings.lastWifiNetwork = id
+        Link.check(context, delaySeconds = 3)
+        if (!settings.autoBackup) return
         // Wi-Fi flapping shouldn't queue a backup every few seconds.
         if (System.currentTimeMillis() - settings.lastAttempt < 3 * 60 * 1000) return
         Triggers.backupNow(context, manual = false)
@@ -138,7 +143,7 @@ class WifiReceiver : BroadcastReceiver() {
 class RearmWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val settings = Settings(applicationContext)
-        if (settings.isPaired && settings.autoBackup) Triggers.registerWifiCallback(applicationContext)
+        if (settings.wantsWifi) Triggers.registerWifiCallback(applicationContext)
         return Result.success()
     }
 }

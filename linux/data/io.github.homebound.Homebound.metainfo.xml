@@ -3,10 +3,10 @@
   <id>io.github.homebound.Homebound</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>Homebound</name>
+  <name>Mobile Link</name>
   <summary>Back up your phone when you come home</summary>
   <developer id="io.github.homebound">
-    <name>Homebound contributors</name>
+    <name>Mobile Link contributors</name>
   </developer>
   <description>
     <p>

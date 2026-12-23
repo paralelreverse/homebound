@@ -3,7 +3,7 @@
 #   systemctl --user enable --now homebound
 #   loginctl enable-linger $USER      # keep running when you're logged out
 [Unit]
-Description=Homebound phone backup server
+Description=Mobile Link phone backup server
 After=network-online.target
 
 [Service]
