@@ -18,13 +18,25 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 - [ ] `app-reinstall`: finish one app reinstall. The emulator test was cancelled at Google Play
       Protect's prompt, and apps with split APKs were never tried.
 
+- [ ] `link-real-phone`: the phone link on real phones: staying connected for days, battery use, other makers'
+      battery savers, dual SIM, the messages of Samsung phones, music.
+- [ ] `link-desktop`: pop-ups, the clipboard and files on a real Wayland desktop.
+
 ## Improvements
+
+- [ ] `link-mount`: show the phone as a drive in the file manager.
+- [ ] `link-remote`: use the phone as touchpad, keyboard and remote for the PC's music.
+- [ ] `link-mms`: show pictures in messages, and send them.
+- [ ] `gadgetbridge`: watches and bands (steps, heart rate, battery) on the PC. The user's idea. Gadgetbridge is
+      AGPL-3.0 and very large: start by reading its exported data next to it, not by merging its code.
 
 - [ ] `mirror-errors`: show when the mirror drive is full or offline. The server knows
       (`core.mirror.status["last_error"]`), but neither the desktop app nor the admin page shows it, and the
       text is never cleared.
 - [ ] `app-retry`: an app whose reinstall is cancelled can only be retried by restoring Apps again,
       because its APK is deleted (`AppReinstaller.kt`).
+- [ ] `check-versions`: the backup check doesn't look at old versions (`.versions`) and the 1080p copies.
+- [ ] `check-dismiss`: a file that is lost on the PC and on the phone stays in the warning for good. Add "forget these".
 - [ ] `gtk-keep-copies`: the desktop app has no switch for keeping the 1080p copies; only the admin page has.
 
 ## For the user to decide

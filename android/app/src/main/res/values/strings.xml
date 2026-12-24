@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Homebound</string>
+    <string name="app_name">Proto-link</string>
     <string name="channel_progress">Backup progress</string>
-    <string name="channel_results">Backup results</string>
+    <string name="channel_results">Results and received files</string>
+    <string name="channel_link">Connection to the PC</string>
+    <string name="channel_ring">Find my phone</string>
+    <string name="notification_access">Show notifications and music on the PC</string>
+    <string name="send_to_pc">Send to PC</string>
 </resources>

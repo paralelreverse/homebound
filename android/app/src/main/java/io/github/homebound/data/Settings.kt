@@ -3,6 +3,7 @@ package io.github.homebound.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import io.github.homebound.link.LinkFeature
 
 /** Backup categories. Keys match the PC side. */
 enum class Category(val key: String, val label: String, val defaultOn: Boolean) {
@@ -79,6 +80,16 @@ class Settings(context: Context) {
     var includeHidden: Boolean
         get() = p.getBoolean("include_hidden", false)
         set(v) = p.edit { putBoolean("include_hidden", v) }
+
+    // -------------------------------------------------------------- phone link
+    var linkOn: Boolean
+        get() = p.getBoolean("link", true)
+        set(v) = p.edit { putBoolean("link", v) }
+    val linkActive get() = isPaired && alphaAccepted && linkOn
+    /** Something wants to know when the phone joins a Wi-Fi network. */
+    val wantsWifi get() = linkActive || (isPaired && autoBackup)
+    fun linkEnabled(f: LinkFeature) = p.getBoolean("link_${f.key}", true)
+    fun setLinkEnabled(f: LinkFeature, on: Boolean) = p.edit { putBoolean("link_${f.key}", on) }
 
     // ------------------------------------------------------------------ state
     /** Id of the Wi-Fi connection the trigger last saw; a different id means the phone (re)joined Wi-Fi. */

@@ -1,6 +1,8 @@
-# Homebound
+# Proto-link
 
-Back up your Android phone to your Linux PC automatically, every time you come home.
+**The app that unites all of your devices.** Use your Android phone from your Linux PC, and back it up
+automatically every time you come home.
+(Before version 1.2 this app was called Homebound.)
 
 > **Alpha stage.** This is an early test version and may have bugs that lose or damage data. Keep a
 > separate backup of anything you can't afford to lose. You test and use it entirely at your own risk:
@@ -8,6 +10,10 @@ Back up your Android phone to your Linux PC automatically, every time you come h
 
 * **Pair once** with a QR code. After that the phone backs up by itself whenever it joins the
   Wi-Fi network your PC is on (no app to open, no button to press).
+* **Phone link**: while the phone is at home, read and write text messages, see and answer
+  notifications, see who is calling and silence the phone, browse its files, send files, links and copied
+  text both ways, control its music, and make it ring when you can't find it. Everything you do from the PC also works while
+  the phone is locked. No debugging mode, no cloud, no account.
 * **Everything that's reachable** without root: photos, videos, music & recordings, documents,
   downloads, WhatsApp/Telegram media, SD cards, **SMS & MMS, call log, contacts, calendars**, and
   optionally the APK files of your installed apps.
@@ -45,13 +51,13 @@ Back up your Android phone to your Linux PC automatically, every time you come h
 Download both files from the [Releases page](https://github.com/paralelreverse/homebound/releases)
 (while this repository is private, only people with access to it can, signed in to GitHub):
 
-* **Phone** (Android 8 or newer): open `Homebound-<version>.apk` on the phone and allow your browser or
+* **Phone** (Android 8 or newer): open `Proto-link-<version>.apk` on the phone and allow your browser or
   file manager to install apps when Android asks. Newer versions install over older ones and keep the
   pairing. A debug build you made yourself has to be uninstalled first, because it's signed with another key.
 * **Linux PC** (64-bit Intel/AMD):
 
   ```sh
-  flatpak install --user ./Homebound-<version>-x86_64.flatpak
+  flatpak install --user ./Proto-link-<version>-x86_64.flatpak
   flatpak run io.github.homebound.Homebound
   ```
 
@@ -106,7 +112,7 @@ flatpak build-bundle repo homebound.flatpak io.github.homebound.Homebound
    login (through the XDG Background portal).
 
 Each location gets a small `.homebound-location` marker file. If a drive is unplugged its mount point
-has no marker, so Homebound never writes into the empty mount point by mistake. It uses the next drive
+has no marker, so Proto-link never writes into the empty mount point by mistake. It uses the next drive
 instead and shows the location as *offline*.
 
 **Drives mounted somewhere else** than `/media`, `/run/media`, `/mnt` or your home folder need one extra permission:
@@ -125,6 +131,19 @@ flatpak override --user --filesystem=/srv/backup io.github.homebound.Homebound
 * NVIDIA: proprietary driver 530 or newer. Flatpak installs the matching `GL.nvidia` extension.
 * With no usable GPU it falls back to the CPU (x264), which is much slower.
 
+### Phone link
+
+The phone connects by itself within a few seconds of joining your Wi-Fi, if Proto-link runs on the PC (also in
+the background). In the phone app, under *Phone link*, allow what you want to use:
+
+* **Notifications** and **Music** need Android's "notification access". If Android greys it out for an app that
+  wasn't installed from a store: *Settings › Apps › Proto-link › ⋮ › Allow restricted settings*.
+* **Unrestricted battery** lets it connect while the phone is in your pocket.
+* To send something from the phone: *Share › Send to PC* in any app, or *Send clipboard* in its notification.
+
+Good to know: Android hides one-time codes from apps like this one, encrypted chat messages (RCS) may be missing
+from *Messages*, and pictures in messages are only shown on the phone.
+
 ### Where files go
 
 ```
@@ -140,6 +159,7 @@ flatpak override --user --filesystem=/srv/backup io.github.homebound.Homebound
     Calendar/calendar 2026-12-10 18-30-05.ics
     Apps/apps.json, Apps/org.example.app/base.apk     ← apps you installed (not system apps)
     .versions/...                                    ← older versions of files that changed
+    .damaged/...                                     ← files the backup check found damaged, after they were replaced
     .transcoded/...                                  ← 1080p copies, for restoring a new phone
 ```
 
@@ -177,7 +197,7 @@ On TrueNAS or Docker, see [truenas/README.md](truenas/README.md).
 
 ```sh
 cd linux
-python3 -m unittest tests/test_e2e.py -v
+python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py -v
 ```
 
 The end-to-end test starts the real HTTPS server and acts like a phone. It covers pairing (one-time
@@ -219,7 +239,7 @@ Requires Android 8.0 or newer.
 
 ### Setup on the phone
 
-1. Open Homebound and tap **Scan QR code** (or *Paste code* with the code from the PC).
+1. Open Proto-link and tap **Scan QR code** (or *Paste code* with the code from the PC).
 2. Allow the permissions the app lists:
    * **All files access**: read everything on internal storage and SD cards, and replace videos with
      their small copy.
@@ -254,7 +274,7 @@ Requires Android 8.0 or newer.
 
 ### Onto a new phone (or the same one after a reset)
 
-1. Install Homebound on the new phone and pair it. On the PC, tick **"This is a new phone that should
+1. Install Proto-link on the new phone and pair it. On the PC, tick **"This is a new phone that should
    restore another phone's backup"** before showing the code (or flip **Restore others** next to the
    phone afterwards; on the command line `homebound pair --restore` / `allow-restore`). A phone can
    always restore its *own* backup; other phones' backups need this permission.
@@ -271,7 +291,7 @@ Requires Android 8.0 or newer.
      come back as local calendars named "… (restored)"; Google/Exchange calendars also return by
      signing in to the account.
    * **Contacts** open in your Contacts app's import.
-   * **Messages**: only the default SMS app may write messages, so Homebound asks to become it for a
+   * **Messages**: only the default SMS app may write messages, so Proto-link asks to become it for a
      moment, restores SMS and MMS (skipping ones already there), then **Switch back** opens your
      messaging app, which asks to be the default again.
    * **Apps**: apps you installed yourself (not system apps) that are missing or older on the new
@@ -312,8 +332,13 @@ the published app.
   storage and *is* picked up).
 * Google Play restricts the SMS, call log, all-files and "query all packages" permissions. Install
   this app directly (APK / F-Droid style), not through Play.
-* Only the phone's swap is destructive, and it only happens after the original's checksum is
-  confirmed on the PC. Still, keep your drives healthy, and the mirror option exists for that.
+* Only the phone's swap is destructive, and it only happens after the PC has read the original back from the
+  drive and its checksum was right.
+* Backups are checked: at every backup whether all files are still there, and in the background every file is read
+  once in 30 days and compared with its checksum. The PC repairs a bad file from the mirror drive or another copy,
+  otherwise the phone sends it again. *Storage > Check Now* does it right away; `check_every_days` in
+  `config.json` changes the 30 days (0 = never). A file that is bad on the PC *and* gone from the phone
+  can't be saved, so keep your drives healthy and use the mirror option.
 
 ## Warning
 

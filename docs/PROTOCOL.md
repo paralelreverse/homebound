@@ -1,4 +1,4 @@
-# Homebound protocol (v1)
+# Proto-link protocol (v1)
 
 All traffic is HTTPS (TLS 1.2+, TLS 1.3 when the phone supports it) on TCP port **47800**.
 The PC uses a self-signed RSA-2048 certificate generated on first start. The phone never
@@ -44,8 +44,9 @@ All other calls send `Authorization: Bearer <device_id>.<device_key>`.
 | `GET /api/v1/uploads/<id>` | → `{offset}` (resume after a dropped connection) |
 | `POST /api/v1/uploads/<id>/complete` | PC verifies SHA-256, fsyncs, files it; `422` if corrupted |
 | `POST /api/v1/files/deleted {paths}` | marks files gone from the phone (the PC keeps them) |
+| `GET /api/v1/files/lost?after=<path>` | this phone's files that are missing or damaged on the PC → `{checking, items:[{path, sha256}], next}`. `checking: true`: the quick check that `session/start` begins isn't finished, so ask again. `404` from a PC before 1.3 |
 | `GET /api/v1/transcodes` | → `{pending, items:[{orig_sha256, path, out_sha256, out_size, orig_size}]}` |
-| `GET /api/v1/transcodes/<sha>/download` | the small copy; supports `Range: bytes=N-` |
+| `GET /api/v1/transcodes/<sha>/download` | the small copy; supports `Range: bytes=N-`. The PC first reads the original back from the drive (not again within 10 minutes, for resuming), so the answer can take minutes, and answers `409 original_not_safe` when it can't confirm it: the phone then keeps its own |
 | `POST /api/v1/transcodes/<sha>/replaced` | phone swapped its copy; the PC keeps the small copy for restores (`transcode.keep_small_copies`, default on) or deletes it |
 | `POST /api/v1/transcodes/<sha>/discard` | phone no longer has that video unchanged |
 | `POST /api/v1/session/finish {status, stats}` | records the "last backup" time and stats |
@@ -69,6 +70,15 @@ Categories: `photos videos music files messages calls contacts calendar apps`.
    restored file is hard-linked from the old phone's backup, and a restored 1080p copy is recognised
    as the small copy of the old phone's 4K original (filed with its original, never transcoded again).
 
+### When the PC lost a file
+
+A phone that skips unchanged files would never notice that the PC's copy is gone. So at `session/start` the PC
+looks whether all of that phone's files are on the drives with the right size, and in between it reads every
+file once in 30 days and compares its SHA-256 (`check_every_days` in the configuration, 0 = never). A bad file is
+replaced by another good copy on the drives if there is one (mirror, duplicate). Otherwise `files/check` answers
+`need` for it again, and `files/lost` lists it. The phone forgets that these files were backed up and sends them
+through the normal steps. Files on a drive that isn't connected are not lost.
+
 ## Restore
 
 A phone may always restore its own backup. Other phones' backups need **restore access**, granted
@@ -87,6 +97,61 @@ video it already has is that copy.
 
 The phone checks every file against `sha256` before moving it into place, and adds it to its local
 index, so the next backup only sends `files/check`.
+
+## Phone link
+
+While the phone is at home it stays connected, so the desktop app can show and use it live. The phone
+always calls the PC; nothing listens on the phone. `GET /api/v1/hello` answers `"link": true` only while the
+desktop app runs (a server without a screen has no use for it); otherwise the calls below answer `503 link_off`.
+
+| Call | Purpose |
+|---|---|
+| `GET /api/v1/link/stream` | stays open: the PC sends one JSON message per line. At least a `ping` every 40 seconds. A new stream replaces the phone's older one |
+| `POST /api/v1/link/events {events:[...]}` | news and answers from the phone (≤ 500 per call) |
+| `POST /api/v1/link/transfers {name, size}` | the phone wants to send a file → `{id}` |
+| `PUT /api/v1/link/transfers/<id>` | the file's bytes. The PC stores it in Downloads under a free name, only when it is complete |
+| `GET /api/v1/link/transfers/<id>` | a file the PC offered with `file` |
+| `POST /api/v1/link/transfers/<id>/result {error?}` | the phone stored that file, or why not |
+
+Messages from the PC have a `type`, and an `id` when an answer is expected. The phone answers with the event
+`{type: "reply", to: <id>, ...}`, or with `error`: a sentence for the user.
+
+| PC → phone | Fields | Answer |
+|---|---|---|
+| `sms.threads` | | `threads: [{id, number, name, date, text, sent, unread}]` |
+| `sms.messages` | `thread`, `before?` (date) | `messages: [{date, text, sent, failed}]` oldest first, `more` |
+| `sms.send` | `number`, `text` | |
+| `contacts` | | `contacts: [{name, number}]` |
+| `files.list` | `path` (empty: the storages) | `entries: [{name, path, dir, size, time}]` |
+| `files.get` | `path`, `transfer` | after the upload |
+| `file` | `transfer`, `name`, `size`, `folder` (empty: Download) | |
+| `notification.reply` / `.action` / `.dismiss` | `key`, `text` / `index` | |
+| `media` | `player`, `command`: play, pause, next, previous | |
+| `clipboard` | `text` | |
+| `call.silence`, `ring {on}` | | |
+
+| Phone → PC | Fields |
+|---|---|
+| `info` | `features: {notifications, messages, calls, files, media, devices, clipboard, ring}`: `true`, `"off"` or `"permission"` (still missing) |
+| `battery` | `level`, `charging` |
+| `devices` | `items: [{name, kind, battery}]`: what is connected to the phone by Bluetooth. `kind`: headphones, headset, speaker, watch, glasses, keyboard, mouse, gamepad, computer or empty; `battery` in percent, if known |
+| `notifications` | `items`: all current ones, after connecting |
+| `notification`, `notification.removed` | `key, package, app, title, text, time, silent, dismissable, reply, actions` / `key` |
+| `icon` | `package`, `png` (base64), once per connection |
+| `call` | `state`: ringing, talking, idle; `number`, `name`, `missed` |
+| `media` | `players: [{id, app, title, artist, playing}]` |
+| `sms.changed` | |
+| `clipboard`, `share` | `text` |
+
+Dates are milliseconds. Each feature can be switched off on the phone, which then refuses it. The PC keeps
+messages and notifications only in memory. The phone deletes nothing on request of the PC.
+
+### For the desktop
+
+The desktop app answers on the session bus: `io.github.homebound.Homebound`, object `/io/github/homebound/Devices`,
+interface `io.github.homebound.Devices`. `List()` returns JSON: `[{id, name, battery, devices: [{name, kind, battery}]}]`,
+one entry for each connected phone. The signal `Changed` says that it is worth asking again. ProtOS shows this in its
+corner panel.
 
 ## Admin page (optional, TCP 47802)
 

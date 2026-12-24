@@ -136,7 +136,7 @@ class Storage:
         if str(root).startswith("/run/user/") and "/doc/" in str(root):
             raise StorageError(
                 "This folder was shared through the Flatpak document portal, which is too slow "
-                "for backups.  Give Homebound direct access instead, e.g.:\n"
+                "for backups.  Give Proto-link direct access instead, e.g.:\n"
                 f"  flatpak override --user --filesystem={path} io.github.homebound.Homebound")
         resolved = str(root.resolve())
         for loc in self.locations():
@@ -152,7 +152,7 @@ class Storage:
         marker_file.write_text(json.dumps({
             "id": loc_id,
             "server_id": self.config.get("server_id"),
-            "note": "Homebound backup location. Do not delete this file - it is used to detect "
+            "note": "Proto-link backup location. Do not delete this file - it is used to detect "
                     "whether this drive is mounted.",
         }, indent=2))
         loc = {"id": loc_id, "label": label or root.name or resolved, "path": resolved}
@@ -185,7 +185,7 @@ class Storage:
         it is online and has room, otherwise the first other location that has."""
         locs = self.locations()
         if not locs:
-            raise StorageError("No backup location configured. Add a folder/drive in Homebound > Storage.")
+            raise StorageError("No backup location configured. Add a folder/drive in Proto-link > Storage.")
         reserve = int(float(self.config.get("min_free_gb", 5)) * GB)
         preferred = self.config.location_for_category(category)
         ordered = sorted(locs, key=lambda l: 0 if l["id"] == preferred else 1)
@@ -242,8 +242,9 @@ class Mirror(threading.Thread):
         while not self.stopping:
             rows = core.db.query(
                 "SELECT device_id, path, location_id, rel_path, sha256, size FROM files "
-                "WHERE mirrored = 0 LIMIT 200")
-            self.status["pending"] = core.db.one("SELECT COUNT(*) AS n FROM files WHERE mirrored = 0")["n"]
+                "WHERE mirrored = 0 AND problem IS NULL LIMIT 200")
+            self.status["pending"] = core.db.one("SELECT COUNT(*) AS n FROM files WHERE mirrored = 0 "
+                                                 "AND problem IS NULL")["n"]
             if not rows:
                 return
             for r in rows:
