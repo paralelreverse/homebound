@@ -70,6 +70,8 @@ grep -q 'Galaxy Buds2 Pro.*"battery": 55' "$OUT/devices.txt" || fail "the deskto
 page messages; asked '"sms.threads"'; click 330 215 2; asked '"sms.messages"'; shot 5-messages
 xdotool type --delay 40 "On my way"; xdotool key Return; asked '"text": "On my way"'; shot 5a-sending
 sleep 4; shot 5b-not-sent
+click 913 712 4  # "Try Again"
+shot 5c-sent; [ "$(grep -c '"text": "On my way"' "$OUT/asked.txt")" = 2 ] || fail "Try Again did not send the text again"
 page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones
