@@ -79,6 +79,7 @@ fun RestoreCard(serverName: String, tick: Int) {
         .collectAsState(initial = emptyList())
     val work = infos.firstOrNull { !it.state.isFinished }
     var choosing by remember { mutableStateOf(false) }
+    var browsing by remember { mutableStateOf<Source?>(null) }
     val key = tick + refresh + infos.size + (infos.firstOrNull()?.state?.ordinal ?: 0)
 
     Card(Modifier.fillMaxWidth(), colors = if (state.active) CardDefaults.cardColors(
@@ -90,17 +91,26 @@ fun RestoreCard(serverName: String, tick: Int) {
                 else -> {
                     Text("Restore from a backup", style = MaterialTheme.typography.titleMedium)
                     Text("Setting up a new phone? Bring back photos, videos, music, files, messages, call log, " +
-                        "contacts, calendar and apps from a phone that was backed up to $serverName.",
+                        "contacts, calendar and apps from a phone that was backed up to $serverName. " +
+                        "Or get back single files, such as a photo you deleted.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = { choosing = true }) { Text("Choose a backup…") }
                 }
             }
         }
     }
-    if (choosing) RestoreChooser(serverName, onDismiss = { choosing = false }) { req ->
+    if (choosing) RestoreChooser(serverName, onDismiss = { choosing = false },
+        onBrowse = { choosing = false; browsing = it }) { req ->
         choosing = false
         RestoreWorker.startFiles(ctx, req)
         refresh++
+    }
+    browsing?.let { source ->
+        BackupBrowser(serverName, source, onDismiss = { browsing = null }) { req, files ->
+            browsing = null
+            RestoreWorker.startFiles(ctx, req, files)
+            refresh++
+        }
     }
 }
 
@@ -238,9 +248,9 @@ private fun RestoreSteps(state: RestoreState, key: Int, onChanged: () -> Unit) {
 
 // --------------------------------------------------------------- chooser
 
-private data class CatInfo(val files: Int, val bytes: Long, val deletedFiles: Int, val deletedBytes: Long)
+internal data class CatInfo(val files: Int, val bytes: Long, val deletedFiles: Int, val deletedBytes: Long)
 
-private data class Source(val id: String, val name: String, val model: String, val lastBackup: Double,
+internal data class Source(val id: String, val name: String, val model: String, val lastBackup: Double,
                           val thisPhone: Boolean, val allowed: Boolean, val categories: Map<String, CatInfo>,
                           val smallVideoBytes: Long)
 
@@ -257,7 +267,7 @@ private fun parseSource(o: JSONObject): Source {
 }
 
 @Composable
-private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onStart: (RestoreRequest) -> Unit) {
+private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onBrowse: (Source) -> Unit, onStart: (RestoreRequest) -> Unit) {
     val ctx = LocalContext.current
     var sources by remember { mutableStateOf<List<Source>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -312,6 +322,10 @@ private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onStart: (
                         }
                     }
                     else -> {
+                        if (RestoreEngine.FILE_CATEGORIES.any { k -> src.categories[k].let { it != null && it.files + it.deletedFiles > 0 } }) {
+                            OutlinedButton(onClick = { onBrowse(src) }) { Text("Choose single files…") }
+                            Text("Or bring back everything of a kind:", style = MaterialTheme.typography.bodySmall)
+                        }
                         for (c in Category.entries) {
                             val info = src.categories[c.key] ?: continue
                             val n = info.files + if (deleted) info.deletedFiles else 0

@@ -189,6 +189,22 @@ class ServerApi(
             "after" to after, "limit" to "2000", "deleted" to if (includeDeleted) "1" else null)).get().build())
             .execute().use { it.json() }
 
+    /** One folder of a backup: its folders, and 500 of its files from [offset] on, newest first.
+     *  With [search]: the files in it and below whose path contains every word. */
+    fun restoreBrowse(source: String, path: String, search: String, onlyDeleted: Boolean, categories: Collection<String>,
+                      offset: Int): JSONObject =
+        client.newCall(request(url("/restore/$source/browse", "path" to path, "search" to search,
+            "deleted" to if (onlyDeleted) "1" else null, "categories" to categories.joinToString(","),
+            "offset" to offset.toString(), "limit" to "500")).get().build()).execute().use { it.json() }
+
+    /** The first [bytes] bytes of a backed-up file, for a preview. */
+    fun restoreStart(source: String, path: String, bytes: Int): ByteArray =
+        client.newCall(request(url("/restore/$source/file", "path" to path)).header("Range", "bytes=0-${maxOf(bytes, 1) - 1}")
+            .get().build()).execute().use { r ->
+            if (!r.isSuccessful) r.json()
+            r.body!!.bytes()
+        }
+
     /** Downloads one backed-up file (or its phone-sized copy), resuming at dest.length().
      *  [verify]: what came last time was wrong, so the PC checks its copy first and uses another one if needed. */
     fun downloadRestoreFile(source: String, path: String, small: Boolean, dest: File, verify: Boolean,

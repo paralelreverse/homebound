@@ -71,7 +71,22 @@ def main(uri: str, asked: str) -> None:
                                                        "model": "Pixel 9", "os": "Android 16"})
     assert st == 200, creds
     phone.auth = f"Bearer {creds['device_id']}.{creds['device_key']}"
+    # a small backup, with a photo that was deleted from the phone afterwards
+    for path, category, day in (("primary/DCIM/Camera/IMG_1.jpg", "photos", 3), ("primary/DCIM/Camera/R&D <party>.jpg", "photos", 2),
+                                ("primary/DCIM/Camera/VID_1.mp4", "files", 1), ("primary/Documents/Rent.pdf", "files", 40)):
+        phone.upload(path, category, f"content of {path}".encode(), mtime=(NOW - day * DAY) // 1000)
+    phone.call("POST", "/api/v1/files/deleted", {"paths": ["primary/DCIM/Camera/R&D <party>.jpg"]})
     live = LivePhone(phone)
+    stored = 0
+
+    def store():
+        """Accepts the files the PC sends."""
+        nonlocal stored
+        sent = [m for m in live.messages if m["type"] == "file"]
+        for m in sent[stored:]:
+            phone.call("GET", f"/api/v1/link/transfers/{m['transfer']}")
+            phone.call("POST", f"/api/v1/link/transfers/{m['transfer']}/result", {})
+        stored = len(sent)
 
     def give(m):
         st, r, _ = phone.call("PUT", f"/api/v1/link/transfers/{m['transfer']}", raw=b"from the phone")
@@ -109,6 +124,7 @@ def main(uri: str, asked: str) -> None:
     live.event("media", players=[{"id": "org.music", "app": "Music", "title": "Blue in Green", "artist": "Miles Davis", "playing": True}])
     print("connected", flush=True)
     while not live.ended.wait(0.3):
+        store()
         Path(asked).write_text("\n".join(json.dumps(m) for m in live.messages if m["type"] not in ("ping", "welcome")))
 
 

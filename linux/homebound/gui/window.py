@@ -386,6 +386,13 @@ class MainWindow(Adw.ApplicationWindow):
             self.toast("Tip: add a backup drive on the Storage page before the first backup")
         PairingDialog(self).present(self)
 
+    def open_backup(self, device_id: str | None = None) -> None:
+        """The files in a phone's backup.  Without an id: of the chosen phone."""
+        from .browse import BackupBrowser
+        device = next((d for d in self.core.list_devices() if d["id"] == (device_id or self.device_id)), None)
+        if device:
+            BackupBrowser(self, device).present(self)
+
     def _on_close(self, *_):
         GLib.source_remove(self._timer)
         stays = self.core.config.get("run_in_background", True) and self.core.config.get("alpha_accepted")
@@ -554,6 +561,10 @@ class PhonesPage(Adw.PreferencesPage):
                 restore = Gtk.Switch(active=bool(d.get("restore_access")), valign=Gtk.Align.CENTER,
                                      tooltip_text="May restore other phones' backups (e.g. a replacement phone)")
                 restore.connect("state-set", self._on_restore_access, d["id"])
+                look = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                                  tooltip_text="Look through the backup and get back single files")
+                look.connect("clicked", lambda _b, i=d["id"]: self.win.open_backup(i))
+                row.add_suffix(look)
                 row.add_suffix(Gtk.Label(label="Restore others", css_classes=["dim-label", "caption"]))
                 row.add_suffix(restore)
                 row.add_suffix(btn)

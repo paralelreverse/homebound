@@ -16,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import io.github.homebound.R
 import io.github.homebound.backup.Notifications
 import io.github.homebound.backup.Volumes
+import io.github.homebound.backup.sha256File
 import io.github.homebound.net.ServerApi
 import io.github.homebound.util.Permissions
 import org.json.JSONArray
@@ -67,12 +68,16 @@ object Files {
                 val dir = if (folder.isEmpty()) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                     else resolve(ctx, folder)
                 dir.mkdirs()
+                val sha = m.optString("sha256")   // the PC puts a file from the backup back
+                if (sha.isNotEmpty() && File(dir, name).let { it.isFile && it.length() == m.getLong("size") && sha256File(it) == sha })
+                    throw IOException("$name is already on the phone.")
                 // The ending keeps half-finished files out of backups.
                 val part = File.createTempFile("receiving-", ".homebound-part", dir)
                 try {
                     part.outputStream().use { api.linkDownload(id, it) }
                     if (part.length() != m.getLong("size")) throw IOException("The connection was interrupted.")
                     val dest = synchronized(this) { free(dir, name).also { if (!part.renameTo(it)) throw IOException("The file can't be saved.") } }
+                    m.optDouble("mtime").takeIf { it > 0 }?.let { dest.setLastModified((it * 1000).toLong()) }
                     api.linkResult(id, null)
                     MediaScannerConnection.scanFile(ctx, arrayOf(dest.path), null) { _, uri -> notify(ctx, dest.name, uri) }
                 } finally {
