@@ -9,6 +9,15 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 - A group message looked like a conversation with one of its members, and a reply went only to that person. The PC now shows
   everybody in the group and who wrote each message. It doesn't send replies to a group, and says why.
 - "Write to One…" opens the conversation with one member alone.
+- A conversation whose last message was a picture message sent from the phone could show the user's own number, so a reply
+  from the PC went to the user.
+
+**Tested**
+- The desktop test opens a group, types there (nothing is sent) and opens the list of members.
+- Android 16 emulator against the real server, with a group and a contact put into its messages: members, senders, and a
+  text to one member that stays out of the group. Repeated with a test build that can't read Android's list of members.
+- **Not tested:** real phones, a group message that really arrived, Samsung's and other makers' message tables. Where the
+  list of members can't be read, the user's own number may be shown as a member.
 
 **Recognise a phone that is paired again** (claude)
 - After reinstalling the app, or after "Unpair", the PC took the same phone for a new one and stored everything a second time.

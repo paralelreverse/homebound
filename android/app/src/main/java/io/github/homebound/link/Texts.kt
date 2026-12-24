@@ -57,10 +57,10 @@ object Texts {
         out
     }.getOrDefault(emptyMap())
 
-    /** For threads that [people] doesn't know: a picture or group message to several people. May include the user's own number. */
-    private fun groupOf(ctx: Context, mms: Long): List<String>? {
+    /** For threads that [people] doesn't know: a picture or group message to several people. A received one also lists the user's own number. */
+    private fun groupOf(ctx: Context, mms: Long, sent: Boolean): List<String>? {
         val (from, to) = mmsPeople(ctx, mms)
-        return if (to.size > 1) (listOf(from) + to).filter { it.isNotEmpty() }.distinct() else null
+        return if (to.size > 1) (listOf(if (sent) "" else from) + to).filter { it.isNotEmpty() }.distinct() else null
     }
 
     /** The newest conversations. Works from the message tables: the "threads" view differs between makers. */
@@ -85,9 +85,10 @@ object Texts {
                 val date = c.getLong(1) * 1000
                 val old = threads[thread]
                 val id = c.getLong(2)
-                if (thread !in members) members[thread] = groupOf(ctx, id).orEmpty()
+                val sent = c.getInt(3) != Mms.MESSAGE_BOX_INBOX
+                if (thread !in members) members[thread] = groupOf(ctx, id, sent).orEmpty()
                 if (old != null && old.date >= date) continue
-                threads[thread] = T(date, mmsText(ctx, id), old?.address?.ifEmpty { null } ?: mmsAddress(ctx, id),
+                threads[thread] = T(date, mmsText(ctx, id), old?.address?.ifEmpty { null } ?: mmsAddress(ctx, id, sent),
                     mmsState(c.getInt(3)), old?.unread ?: 0)
             }
         }
@@ -167,7 +168,7 @@ object Texts {
             arrayOf("$thread", "${before / 1000}"), "${Mms.DATE} DESC")?.use { c ->
             while (c.moveToNext() && c.position < PAGE) list += JSONObject().put("date", c.getLong(0) * 1000)
                 .put("text", mmsText(ctx, c.getLong(1))).putState(mmsState(c.getInt(2))).put("mms", true)
-                .putFrom(if (all != null) all.size > 1 else groupOf(ctx, c.getLong(1)) != null) { mmsPeople(ctx, c.getLong(1)).first }
+                .putFrom(if (all != null) all.size > 1 else groupOf(ctx, c.getLong(1), sent = false) != null) { mmsPeople(ctx, c.getLong(1)).first }
         }
         list.sortByDescending { it.getLong("date") }
         return JSONObject().put("messages", JSONArray(list.take(PAGE).reversed())).put("more", list.size >= PAGE)
@@ -187,8 +188,9 @@ object Texts {
         return texts.joinToString("\n")
     }
 
-    private fun mmsAddress(ctx: Context, id: Long): String =
-        mmsPeople(ctx, id).let { (from, to) -> from.ifEmpty { to.firstOrNull().orEmpty() } }
+    /** The other person. In a sent message, "from" is the user. */
+    private fun mmsAddress(ctx: Context, id: Long, sent: Boolean): String =
+        mmsPeople(ctx, id).let { (from, to) -> if (sent) to.firstOrNull().orEmpty() else from.ifEmpty { to.firstOrNull().orEmpty() } }
 
     /** Who sent it (empty: this phone) and who got it. */
     private fun mmsPeople(ctx: Context, id: Long): Pair<String, List<String>> {
