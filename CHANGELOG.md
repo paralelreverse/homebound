@@ -5,6 +5,11 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Safe group messages** (claude)
+- A group message looked like a conversation with one of its members, and a reply went only to that person. The PC now shows
+  everybody in the group and who wrote each message. It doesn't send replies to a group, and says why.
+- "Write to One…" opens the conversation with one member alone.
+
 **Recognise a phone that is paired again** (claude)
 - After reinstalling the app, or after "Unpair", the PC took the same phone for a new one and stored everything a second time.
   Now its backup continues in the same folder. "Unpair" on the PC sets the list of its files aside instead of deleting it.

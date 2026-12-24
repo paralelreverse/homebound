@@ -32,6 +32,9 @@ def png(r, g, b, size=64) -> str:
 THREADS = [
     {"id": 1, "number": "+15550101", "name": "Ana & Ben", "date": NOW - 4 * MIN, "text": "See you at 7 <3", "sent": False, "unread": 2},
     {"id": 2, "number": "+15550102", "name": "", "date": NOW - 3 * HOUR, "text": "Your parcel arrives today", "sent": False, "unread": 0},
+    {"id": 4, "number": "", "name": "Ana & Ben, Carla <3, +15550105", "date": NOW - 5 * HOUR, "text": "Saturday then!", "sent": False,
+     "unread": 0, "group": [{"number": "+15550101", "name": "Ana & Ben"}, {"number": "+15550104", "name": "Carla <3"},
+                            {"number": "+15550105", "name": ""}]},
     {"id": 3, "number": "+15550103", "name": "Dentist", "date": NOW - 2 * DAY, "text": "Thanks, that works for me.", "sent": True, "unread": 0},
 ]
 MESSAGES = [
@@ -40,6 +43,11 @@ MESSAGES = [
                                      "it, and I still have some bread as well.", "sent": True},
     {"date": NOW - 5 * MIN, "text": "Just yourself :)", "sent": False},
     {"date": NOW - 4 * MIN, "text": "See you at 7 <3", "sent": False},
+]
+GROUP = [
+    {"date": NOW - 7 * HOUR, "text": "Who has time on Saturday?", "sent": False, "mms": True, "from": "Carla <3"},
+    {"date": NOW - 6 * HOUR, "text": "I do", "sent": True, "state": "sent", "mms": True},
+    {"date": NOW - 5 * HOUR, "text": "Saturday then!", "sent": False, "mms": True, "from": "+15550105"},
 ]
 NOTIFICATIONS = [
     {"key": "a", "package": "org.mail", "app": "Mail", "title": "Library", "text": "Two books are due on Friday.",
@@ -85,7 +93,7 @@ def main(uri: str, asked: str) -> None:
     live.answers.update({
         "sms.send": send,
         "sms.threads": lambda m: {"threads": THREADS},
-        "sms.messages": lambda m: {"messages": MESSAGES if m["thread"] == 1 else MESSAGES[:1], "more": m["thread"] == 1 and "before" not in m},
+        "sms.messages": lambda m: {"messages": {1: MESSAGES, 4: GROUP}.get(m["thread"], MESSAGES[:1]), "more": m["thread"] == 1 and "before" not in m},
         "contacts": lambda m: {"contacts": [{"name": "Ana & Ben", "number": "+15550101"}, {"name": "Dentist", "number": "+15550103"}]},
         "files.list": lambda m: {"entries": folder(m["path"])},
         "files.get": give,
