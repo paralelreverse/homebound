@@ -8,6 +8,7 @@ import android.provider.Telephony.Mms
 import android.provider.Telephony.Sms
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.abs
 
 /** Text messages and contact names for the PC. */
 object Texts {
@@ -62,6 +63,12 @@ object Texts {
                     mmsState(c.getInt(3)), old?.unread ?: 0)
             }
         }
+        // Android doesn't store a text that failed; without this, a new conversation could be missing here.
+        for (o in Outgoing.unsent(ctx)) {
+            val old = threads[o.thread]
+            if (old == null || old.date < o.date)
+                threads[o.thread] = T(o.date, o.text, old?.address?.ifEmpty { null } ?: o.number, o.shown, old?.unread ?: 0)
+        }
         val names = HashMap<String, String>()
         return JSONObject().put("threads", JSONArray(threads.entries.sortedByDescending { it.value.date }.take(100).map { (id, t) ->
             JSONObject().put("id", id).put("number", t.address).put("date", t.date).put("text", t.text.take(200))
@@ -97,13 +104,15 @@ object Texts {
         }
         // Texts sent for the PC: add the ones Android hasn't stored yet, and why others failed.
         val oldest = if (list.size >= PAGE) list.last().getLong("date") else 0
-        val mine = list.filter { it.getBoolean("sent") }.reversed().toMutableList()
+        val mine = list.filter { it.getBoolean("sent") }.toMutableList()
         for (o in Outgoing.of(ctx, thread)) {
-            val stored = mine.firstOrNull { it.getString("text") == o.text && it.getLong("date") >= o.date - 5000 }
+            // The same words may be there twice: failed, and sent on the second try.
+            val stored = mine.filter { it.getString("text") == o.text && it.getBoolean("failed") == (o.state == Outgoing.FAILED) }
+                .minByOrNull { abs(it.getLong("date") - o.date) }?.takeIf { abs(it.getLong("date") - o.date) < 60_000 }
             if (stored != null) {
                 mine -= stored
                 if (o.shown == Outgoing.FAILED) stored.putState(o.shown, o.shownError)
-            } else if (before == Long.MAX_VALUE && o.date >= oldest) {
+            } else if (o.state != Outgoing.SENT && before == Long.MAX_VALUE && o.date >= oldest) {
                 list += JSONObject().put("date", o.date).put("text", o.text).putState(o.shown, o.shownError)
             }
         }

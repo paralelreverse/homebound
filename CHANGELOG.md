@@ -8,10 +8,19 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 **Honest status of text messages** (claude)
 - A text sent from the PC was shown as sent although the phone had no signal. The phone now waits for the mobile network's
   answer, and the PC shows "Sending…", "Sent", or "Not sent" with the reason and a "Try Again" button.
-- If a text fails while another window is in front, the PC shows a pop-up. If the PC is gone by then, the phone does.
+- If a text fails while another window is in front, the PC shows a pop-up. If the PC is asleep or gone by then, the phone does.
 - Pressing Send again after the phone's answer got lost no longer sends the text twice.
 - Drafts on the phone are no longer shown as sent messages, and picture messages that failed are marked.
 - Removed the finished task `mirror-errors` (done with the warnings below).
+
+**Tested**
+- 1 new server test. The desktop test sends a text that fails, looks at "Sending…" and "Not sent", and presses "Try Again".
+- Android 16 emulator against the real server: a short and a long text sent, the same request twice (sent once), airplane
+  mode ("Not sent" with the reason), trying again after it, and a text that fails while the PC is asleep or its app is
+  closed (the phone shows a notification).
+- **Not tested:** a phone without signal (the emulator's network takes every text; airplane mode takes the same way
+  through the app), real phones and networks, dual SIM, "Not confirmed" (no answer for 10 minutes), failed picture
+  messages, hiding drafts, the PC's pop-up on a real desktop.
 
 **Warnings when backups stop** (claude)
 - The PC warns (pop-up, banner, "Needs attention" on the Phones and Storage pages, admin page, `homebound status`) when a phone

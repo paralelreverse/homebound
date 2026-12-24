@@ -18,7 +18,7 @@ import java.util.UUID
 
 /**
  * Texts sent for the PC, until the mobile network answered for each of them. Android stores a text in the phone's
- * messages only once that is decided, and says why it failed only to the app that sent it, so both are kept here.
+ * messages only when it was sent, and says why it failed only to the app that sent it, so both are kept here.
  */
 object Outgoing {
     const val SENDING = "sending"
@@ -58,6 +58,10 @@ object Outgoing {
 
     @Synchronized
     fun of(ctx: Context, thread: Long): List<Message> = load(ctx).filter { it.thread == thread }.sortedBy { it.date }
+
+    /** Every text that wasn't sent, or not yet, oldest first. */
+    @Synchronized
+    fun unsent(ctx: Context): List<Message> = load(ctx).filter { it.state != SENT && it.thread >= 0 }.sortedBy { it.date }
 
     /**
      * Hands a text to Android. The result comes later, in [result]. [key] names this text: when the PC repeats a

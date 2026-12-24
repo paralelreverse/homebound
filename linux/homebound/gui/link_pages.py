@@ -309,7 +309,7 @@ class MessagesPage(LinkPage):
                              hexpand=True, ellipsize=Pango.EllipsizeMode.END))
             top.append(label(when(t["date"] / 1000), "caption", "dim-label"))
             box.append(top)
-            you = {"failed": "Not sent: ", "sending": "Sending: "}.get(t.get("state"), "You: " if t.get("sent") else "")
+            you = {"failed": "Not sent: ", "unconfirmed": "Not confirmed: ", "sending": "Sending: "}.get(t.get("state"), "You: " if t.get("sent") else "")
             box.append(label(you + " ".join(t["text"].split()), "caption", "dim-label",
                              xalign=0, ellipsize=Pango.EllipsizeMode.END))
             row.set_child(box)

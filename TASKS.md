@@ -19,7 +19,7 @@ don't mark it here. Remove a task in the same pull request that finishes it.
       Protect's prompt, and apps with split APKs were never tried.
 
 - [ ] `link-real-phone`: the phone link on real phones: staying connected for days, battery use, other makers'
-      battery savers, dual SIM, the messages of Samsung phones, music.
+      battery savers, dual SIM, the messages of Samsung phones, music, a text sent without signal.
 - [ ] `link-desktop`: pop-ups, the clipboard and files on a real Wayland desktop.
 
 ## Improvements
