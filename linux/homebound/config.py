@@ -56,6 +56,8 @@ DEFAULTS: dict = {
     "min_free_gb": 5,
     # keep older versions of files that changed on the phone
     "keep_versions": True,
+    # read every backed-up file once in this many days and compare its checksum (0 = never)
+    "check_every_days": 30,
     "run_in_background": True,
     # the user accepted the alpha notice (desktop app or admin page)
     "alpha_accepted": False,

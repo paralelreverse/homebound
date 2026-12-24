@@ -70,6 +70,18 @@ class LocalIndex private constructor(context: Context) :
         writableDatabase.insertWithOnConflict("files", null, v, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    /** The PC lost its copy of these files: offer them again at the next [isBackedUp] question. */
+    fun markNotBackedUp(paths: List<String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (p in paths) db.execSQL("UPDATE files SET state=$STATE_HASHED WHERE path=?", arrayOf(p))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** Paths we backed up earlier (in the given categories) that were not seen in this scan. */
     fun missingFrom(seen: Set<String>, categories: Set<String>): List<String> {
         if (categories.isEmpty()) return emptyList()

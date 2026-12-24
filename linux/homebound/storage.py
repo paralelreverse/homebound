@@ -242,8 +242,9 @@ class Mirror(threading.Thread):
         while not self.stopping:
             rows = core.db.query(
                 "SELECT device_id, path, location_id, rel_path, sha256, size FROM files "
-                "WHERE mirrored = 0 LIMIT 200")
-            self.status["pending"] = core.db.one("SELECT COUNT(*) AS n FROM files WHERE mirrored = 0")["n"]
+                "WHERE mirrored = 0 AND problem IS NULL LIMIT 200")
+            self.status["pending"] = core.db.one("SELECT COUNT(*) AS n FROM files WHERE mirrored = 0 "
+                                                 "AND problem IS NULL")["n"]
             if not rows:
                 return
             for r in rows:

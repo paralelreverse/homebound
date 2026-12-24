@@ -35,6 +35,7 @@ ROUTES = [
     ("POST", r"/api/v1/session/finish", "session_finish", True),
     ("POST", r"/api/v1/files/check", "files_check", True),
     ("POST", r"/api/v1/files/deleted", "files_deleted", True),
+    ("GET", r"/api/v1/files/lost", "files_lost", True),
     ("POST", r"/api/v1/uploads", "upload_create", True),
     ("GET", rf"/api/v1/uploads/{_UID}", "upload_status", True),
     ("PUT", rf"/api/v1/uploads/{_UID}", "upload_data", True),
@@ -212,6 +213,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_files_deleted(self, dev):
         self._json(self.core.mark_deleted(dev, self._body().get("paths", [])))
+
+    def h_files_lost(self, dev):
+        self._json(self.core.lost_files(dev, self._query().get("after", "")))
 
     def h_upload_create(self, dev):
         self._json(self.core.create_upload(dev, self._body()))

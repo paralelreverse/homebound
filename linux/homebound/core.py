@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import APP_NAME, CATEGORIES, PROTOCOL_VERSION, SNAPSHOT_CATEGORIES, VERSION
 from .certgen import ensure_certificate
+from .check import Checker
 from .config import ConfigStore, Paths
 from .db import Database, EventLog
 from .link import LinkManager
@@ -73,6 +74,7 @@ class HomeboundCore:
         self.cert_path, self.key_path, self.fingerprint = ensure_certificate(self.paths.tls_dir)
         self.transcoder = Transcoder(self)
         self.mirror = Mirror(self)
+        self.checker = Checker(self)
         self.link = LinkManager(self)
         self.server_state = {"running": False, "error": "", "port": None}
         self._servers: list = []
@@ -106,6 +108,7 @@ class HomeboundCore:
         self.transcoder.start()
         self.mirror.start()
         self.mirror.wake.set()
+        self.checker.start()
         hk = threading.Thread(target=self._housekeeping, name="homebound-housekeeping", daemon=True)
         hk.start()
         self._threads.append(hk)
@@ -138,6 +141,7 @@ class HomeboundCore:
                 t.stop()
         self.transcoder.stop()
         self.mirror.stop()
+        self.checker.stop()
         self.server_state["running"] = False
 
     def _housekeeping(self) -> None:
@@ -267,7 +271,8 @@ class HomeboundCore:
         wants = 1 if body.get("replace_videos", True) else 0
         self.db.execute("UPDATE devices SET session_started=?, last_backup_started=?, wants_transcodes=? WHERE id=?",
                         (now, now, wants, dev["id"]))
-        self.active_sessions[dev["id"]] = {"started": now, "files": 0, "bytes": 0, "current": ""}
+        self.active_sessions[dev["id"]] = {"started": now, "touched": now, "files": 0, "bytes": 0, "current": ""}
+        self.checker.phone_connected(dev["id"])
         if wants and self.config.transcode().get("enabled"):
             # Videos backed up while replacement was off get a job now (small ones are skipped quickly).
             self.db.execute(
@@ -299,6 +304,7 @@ class HomeboundCore:
             s["current"] = current or s["current"]
             s["bytes"] += add_bytes
             s["files"] += add_files
+            s["touched"] = time.time()
 
     # =================================================================== files
     def check_files(self, dev: dict, files: list) -> dict:
@@ -316,18 +322,24 @@ class HomeboundCore:
                 results.append({"path": path, "status": "invalid"})
                 continue
             status = "need"
-            row = self.db.one("SELECT sha256 FROM files WHERE device_id=? AND path=?", (dev["id"], path))
+            row = self.db.one("SELECT * FROM files WHERE device_id=? AND path=?", (dev["id"], path))
+            small = self.db.one("SELECT * FROM transcodes WHERE device_id=? AND out_sha256=? AND path=?",
+                                (dev["id"], sha, path))
             if row and row["sha256"] == sha:
-                status = "have"
-            elif self.db.one("SELECT 1 FROM transcodes WHERE device_id=? AND out_sha256=? AND path=?",
-                             (dev["id"], sha, path)):
-                status = "have"  # the phone holds our downscaled copy; the original is backed up
+                if self._is_there(row):
+                    status = "have"
+            elif small:
+                # The phone holds our downscaled copy; the original is backed up.  If the original got lost,
+                # the small copy is the best that is left: take it, unless the PC still has it.
+                if not row or self._is_there(row) or self._has_small_copy(small):
+                    status = "have"
             elif category not in SNAPSHOT_CATEGORIES and not row:
-                other = self.db.one("SELECT * FROM files WHERE device_id=? AND sha256=? LIMIT 1", (dev["id"], sha))
+                other = self.db.one("SELECT * FROM files WHERE device_id=? AND sha256=? AND problem IS NULL "
+                                    "LIMIT 1", (dev["id"], sha))
                 if not other and others:
                     # restored from another phone's backup: the PC already has these bytes
                     other = self.db.one(f"SELECT * FROM files WHERE device_id IN ({','.join('?' * len(others))}) "
-                                        "AND sha256=? LIMIT 1", (*others, sha))
+                                        "AND sha256=? AND problem IS NULL LIMIT 1", (*others, sha))
                 if other and self._link_duplicate(dev, dict(other), path, category, f):
                     status = "have"
                 elif category == "videos" and others and self._link_restored_small_copy(dev, others, sha, path, f):
@@ -338,6 +350,29 @@ class HomeboundCore:
             results.append({"path": path, "status": status})
         return {"results": results}
 
+    def _is_there(self, row) -> bool:
+        """False if a backed-up file is known to be bad or turns out to be gone.  (Drive not connected: assume it's fine.)"""
+        if not row["problem"] and not self.checker.state(row, full=False):
+            return True
+        return self.checker.confirm(row, full=False) in ("", None) and not self.db.one(
+            "SELECT 1 FROM files WHERE device_id=? AND path=? AND problem IS NOT NULL", (row["device_id"], row["path"]))
+
+    def _has_small_copy(self, job) -> bool:
+        try:
+            return bool(job["out_rel"]) and \
+                self.storage.abs_path(job["location_id"], job["out_rel"]).stat().st_size == job["out_size"]
+        except (OSError, StorageError):
+            return False
+
+    def lost_files(self, dev: dict, after: str = "", limit: int = 1000) -> dict:
+        """One page of this phone's files that are missing or damaged on the PC, so it can send them again.
+        checking: the quick check that starts with every backup isn't done yet; ask again."""
+        checking = self.checker.is_checking(dev["id"])  # first, so nothing found meanwhile is missed
+        rows = self.db.query("SELECT path, sha256 FROM files WHERE device_id=? AND problem IS NOT NULL "
+                             "AND deleted_on_device=0 AND path > ? ORDER BY path LIMIT ?", (dev["id"], after, limit + 1))
+        return {"checking": checking, "items": [dict(r) for r in rows[:limit]],
+                "next": rows[limit - 1]["path"] if len(rows) > limit else None}
+
     def _link_duplicate(self, dev: dict, other: dict, path: str, category: str, meta: dict) -> bool:
         """The same content is already backed up under another path (file was
         moved or copied on the phone): hard-link it instead of re-uploading."""
@@ -345,7 +380,7 @@ class HomeboundCore:
             src = self.storage.abs_path(other["location_id"], other["rel_path"])
             rel = device_relative_path(dev["folder"], category, path)
             dst = self.storage.abs_path(other["location_id"], rel)
-            if not src.exists():
+            if not src.exists() or src.stat().st_size != other["size"]:
                 return False
             dst.parent.mkdir(parents=True, exist_ok=True)
             if dst.exists():
@@ -360,9 +395,10 @@ class HomeboundCore:
         now = time.time()
         self.db.execute(
             "INSERT OR REPLACE INTO files(device_id, path, category, size, mtime, sha256, location_id, rel_path, "
-            "backed_up_at, last_seen, deleted_on_device, mirrored) VALUES (?,?,?,?,?,?,?,?,?,?,0,0)",
+            "backed_up_at, last_seen, deleted_on_device, mirrored, checked_at, verified_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,0,0,?,?)",
             (dev["id"], path, category, other["size"], float(meta.get("mtime") or other["mtime"]), other["sha256"],
-             other["location_id"], rel, now, now))
+             other["location_id"], rel, now, now, other["checked_at"], other["verified_at"]))
         return True
 
     def _link_restored_small_copy(self, dev: dict, others: list, sha: str, path: str, meta: dict) -> bool:
@@ -505,6 +541,9 @@ class HomeboundCore:
         category, path, sha = up["category"], up["path"], up["sha256"]
         snapshot = category in SNAPSHOT_CATEGORIES
         old = self.db.one("SELECT * FROM files WHERE device_id=? AND path=?", (dev["id"], path))
+        if old and (old["problem"] or self.checker.state(old, full=False)):
+            self.checker.set_aside(old)  # missing or damaged: the new upload takes its place
+            old = None
         if old and old["sha256"] == sha:
             part.unlink(missing_ok=True)
             self.db.execute("DELETE FROM uploads WHERE id=?", (up["id"],))
@@ -532,8 +571,8 @@ class HomeboundCore:
             pass
         self.db.execute(
             "INSERT OR REPLACE INTO files(device_id, path, category, size, mtime, sha256, location_id, rel_path, "
-            "backed_up_at, last_seen, deleted_on_device, mirrored) VALUES (?,?,?,?,?,?,?,?,?,?,0,0)",
-            (dev["id"], path, category, up["size"], up["mtime"], sha, up["location_id"], rel, now, now))
+            "backed_up_at, last_seen, deleted_on_device, mirrored, checked_at) VALUES (?,?,?,?,?,?,?,?,?,?,0,0,?)",
+            (dev["id"], path, category, up["size"], up["mtime"], sha, up["location_id"], rel, now, now, now))
         self.db.execute("DELETE FROM uploads WHERE id=?", (up["id"],))
         self._session_progress(dev["id"], add_files=1)
         transcode = False
@@ -581,15 +620,24 @@ class HomeboundCore:
 
     # ============================================================== transcodes
     def transcodes_for(self, dev: dict) -> dict:
+        # Videos whose original is bad have to be sent again first; the phone shouldn't wait for them now.
         pending = self.db.one("SELECT COUNT(*) AS n FROM transcodes t WHERE device_id=? AND state IN "
-                              "('queued','running')", (dev["id"],))["n"]
+                              "('queued','running') AND NOT EXISTS (SELECT 1 FROM files f WHERE f.device_id=t.device_id "
+                              "AND f.sha256=t.orig_sha256 AND f.problem IS NOT NULL)", (dev["id"],))["n"]
         items = [
             {"orig_sha256": r["orig_sha256"], "path": r["path"], "out_sha256": r["out_sha256"],
              "out_size": r["out_size"], "orig_size": r["orig_size"]}
             for r in self.db.query("SELECT * FROM transcodes WHERE device_id=? AND state='done' ORDER BY updated",
                                    (dev["id"],))
+            if self._may_replace(dev, r["orig_sha256"])
         ]
         return {"pending": pending if self.config.transcode().get("enabled") else 0, "items": items}
+
+    def _may_replace(self, dev: dict, sha: str) -> bool:
+        """Quick look before a small copy is offered; the full check comes when the phone fetches it."""
+        rows = self.db.query("SELECT * FROM files WHERE device_id=? AND sha256=?", (dev["id"], sha))
+        # No such file any more: it changed on the phone, which finds that out and discards the small copy.
+        return not rows or any(not r["problem"] and self.checker.state(r, full=False) == "" for r in rows)
 
     def transcode_job(self, dev: dict, sha: str) -> dict:
         row = self.db.one("SELECT * FROM transcodes WHERE device_id=? AND orig_sha256=?", (dev["id"], sha))
@@ -601,6 +649,9 @@ class HomeboundCore:
         job = self.transcode_job(dev, sha)
         if job["state"] != "done":
             raise ApiError(409, "not_ready")
+        if not self.checker.original_is_safe(dev["id"], sha):
+            raise ApiError(409, "original_not_safe", f"The PC can't confirm that the original of "
+                           f"{Path(job['path']).name} is safe, so the phone keeps it.")
         try:
             return self.storage.abs_path(job["location_id"], job["out_rel"])
         except StorageError as e:

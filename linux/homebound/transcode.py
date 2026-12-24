@@ -122,6 +122,7 @@ class Transcoder(threading.Thread):
         self.core.db.execute(
             "INSERT OR IGNORE INTO transcodes(device_id, orig_sha256, path, state, orig_size, created, updated) "
             "VALUES (?,?,?,?,?,?,?)", (device_id, sha, path, "queued", size, now, now))
+        self._deferred.pop(sha, None)
         self.wake.set()
 
     def retry_failed(self):
@@ -257,7 +258,7 @@ class Transcoder(threading.Thread):
         cfg = core.config.transcode()
         caps = self.detect()
         dev = job["device_id"]
-        frow = core.db.one("SELECT location_id, rel_path, size FROM files WHERE device_id=? AND sha256=? LIMIT 1",
+        frow = core.db.one("SELECT * FROM files WHERE device_id=? AND sha256=? ORDER BY problem IS NOT NULL LIMIT 1",
                            (dev, job["orig_sha256"]))
         if not frow:
             self._set(job, state="failed", error="original file is no longer in the backup")
@@ -266,6 +267,9 @@ class Transcoder(threading.Thread):
             src = core.storage.abs_path(frow["location_id"], frow["rel_path"])
         except StorageError:
             self._deferred[job["orig_sha256"]] = time.time()  # drive offline: try again later
+            return
+        if frow["problem"] or core.checker.state(frow, full=False) != "":
+            self._deferred[job["orig_sha256"]] = time.time()  # missing or damaged: wait until the phone sent it again
             return
         if caps.get("error") or not caps.get("ffmpeg"):
             self._set(job, state="failed", error=caps.get("error") or "ffmpeg not available")
@@ -331,6 +335,11 @@ class Transcoder(threading.Thread):
             self._set(job, state="skipped", error="the 1080p version would not be meaningfully smaller")
             return
         out_sha = sha256_file(out)
+        if not core.checker.original_is_safe(dev, job["orig_sha256"]):  # never offer to replace the only good copy
+            out.unlink(missing_ok=True)
+            self._deferred[job["orig_sha256"]] = time.time()
+            self._set(job, state="queued", progress=0)
+            return
         self._set(job, state="done", progress=1.0, out_rel=out_rel, out_sha256=out_sha, out_size=out_size,
                   location_id=frow["location_id"], encoder=used, error=None)
         core.events.log(f"Ready for phone: {Path(job['path']).name} {orig_size / 1e6:.0f} MB -> "

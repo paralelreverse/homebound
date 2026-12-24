@@ -70,6 +70,7 @@ xdotool type --delay 40 "On my way"; xdotool key Return; asked '"text": "On my w
 page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones
+page storage; xdotool mousemove 600 500 click --repeat 20 --delay 30 5; sleep 1; shot 11-backup-check
 xdotool search --name '^Proto-link$' windowsize --sync 400 700; sleep 2; shot 9-narrow
 page messages; shot 10-narrow-messages
 stop
