@@ -39,6 +39,9 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 - [ ] `warn-by-email`: a server without a screen can only warn on its admin page, in its log and on the phones.
 - [ ] `check-versions`: the backup check doesn't look at old versions (`.versions`) and the 1080p copies.
 - [ ] `check-dismiss`: a file that is lost on the PC and on the phone stays in the warning for good. Add "forget these".
+- [ ] `browse-admin-page`: look through a backup on the admin page too (TrueNAS has no desktop app; the phone can do it).
+- [ ] `restore-old-version`: get back an older version of a changed file (`.versions`); browsing only shows the newest.
+- [ ] `browse-pc-pictures`: small pictures in the desktop app's backup window, as on the phone.
 - [ ] `gtk-keep-copies`: the desktop app has no switch for keeping the 1080p copies; only the admin page has.
 
 ## For the user to decide

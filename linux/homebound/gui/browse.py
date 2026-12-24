@@ -31,7 +31,10 @@ class BackupBrowser(Adw.Dialog):
         self.deleted.connect("toggled", lambda *_: self.show_folder())
         self.search = Gtk.SearchEntry(placeholder_text="Search in this folder", hexpand=True)
         self.search.connect("search-changed", lambda *_: self.show_folder())
-        self.search.connect("stop-search", lambda e: e.set_text("") if e.get_text() else self.close())
+        # Escape clears the search, then closes, wherever the focus is.
+        keys = Gtk.ShortcutController(scope=Gtk.ShortcutScope.GLOBAL, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("Escape"), Gtk.CallbackAction.new(self._escape)))
+        self.add_controller(keys)
         bar = Gtk.Box(spacing=8, margin_top=4, margin_bottom=4, margin_start=12, margin_end=12)
         for w in (self.up, self.where):
             bar.append(w)
@@ -61,6 +64,14 @@ class BackupBrowser(Adw.Dialog):
             t.connect("button-clicked", lambda *_: action())
         self.toasts.add_toast(t)
 
+    def _escape(self, *_):
+        if self.search.get_text():
+            self.search.set_text("")
+            self.search.grab_focus()
+        else:
+            self.close()
+        return True
+
     def _up(self):
         self.go(self.path.rpartition("/")[0])
 
@@ -69,6 +80,7 @@ class BackupBrowser(Adw.Dialog):
         if self.search.get_text():
             self.search.set_text("")  # calls show_folder a moment later
         self.show_folder()
+        self.search.grab_focus()  # the row that was clicked is gone
 
     def show_folder(self):
         clear(self.list)

@@ -94,7 +94,7 @@ xdotool key Tab; sleep 0.3; xdotool key Return; sleep 3; shot 14d-put-back
 asked '"folder": "primary/DCIM/Camera"'; grep -q 'R&D <party>.jpg' "$OUT/asked.txt" || fail "the wrong file was put back"
 find "$HOME" -name 'R&D *party*' -not -path "$HOME/R&D drive/*" 2>/dev/null | tee "$OUT/saved.txt"
 grep -q . "$OUT/saved.txt" || fail "no copy was saved on the PC"
-xdotool key Escape; sleep 1; xdotool key Escape; sleep 1
+xdotool key Escape; sleep 1; shot 14e-search-cleared; xdotool key Escape; sleep 1; shot 14f-closed
 page storage; xdotool mousemove 600 500 click --repeat 20 --delay 30 5; sleep 1; shot 11-backup-check
 click 817 743 3  # "Check Now"
 python3 -c 'import sqlite3, sys; sys.exit(not sqlite3.connect(sys.argv[1]).execute("SELECT 1 FROM events WHERE message LIKE ?", ("Backup check finished%",)).fetchone())' "$DB" \

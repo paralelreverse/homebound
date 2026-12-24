@@ -93,8 +93,9 @@ Otherwise these calls answer `403 restore_not_allowed`.
 | Call | Purpose |
 |---|---|
 | `GET /api/v1/restore/sources` | → `{restore_access, sources:[{id, name, model, os, last_backup, this_phone, allowed, categories:{<cat>:{files, bytes, deleted_files, deleted_bytes}}, small_video_bytes}]}`; `categories` is empty for sources that aren't allowed |
-| `GET /api/v1/restore/<source>/manifest?categories=photos,videos&after=<path>&limit=2000&deleted=1` | one page, sorted by path: `{items:[{path, category, size, mtime, sha256, small:{sha256, size, available}\|null}], next: <path>\|null}`; pass `next` as `after` for the following page. `deleted=1` includes files deleted on that phone after they were backed up |
-| `GET /api/v1/restore/<source>/file?path=<phone path>[&small=1][&verify=1]` | the file (or its 1080p copy); supports `Range: bytes=N-`; `404 no_small_copy`, `404 file_missing` / `file_damaged` if there is no good copy, `507` if its drive is unplugged and no other drive has it |
+| `GET /api/v1/restore/<source>/manifest?categories=photos,videos&after=<path>&limit=2000&deleted=1` | one page, sorted by path: `{items:[{path, category, size, mtime, sha256, small:{sha256, size, available}\|null}], next: <path>\|null}`; pass `next` as `after` for the following page. `deleted=1` includes files deleted on that phone after they were backed up; those items have `deleted: true` |
+| `GET /api/v1/restore/<source>/browse?path=<folder>&search=<words>&deleted=1&categories=photos,files&offset=0&limit=500` | one folder of the backup: `{folders:[{name, path, files, bytes}], files:[…items as in the manifest, newest first], more}`. An empty `path` is the top: `primary`, `sd-…`. Files deleted on the phone are included and marked; `deleted=1` returns only those. With `search`: no folders, but every file in and below `path` whose path contains all the words. While `more` is true, ask again with `offset` = number of files received. Servers up to 1.3.1 answer `404 not_found` |
+| `GET /api/v1/restore/<source>/file?path=<phone path>[&small=1][&verify=1]` | the file (or its 1080p copy); supports `Range: bytes=N-` and `bytes=N-M`; `404 no_small_copy`, `404 file_missing` / `file_damaged` if there is no good copy, `507` if its drive is unplugged and no other drive has it |
 
 `small` describes the PC's 1080p copy of a video. `available: false` means the PC no longer has the
 copy (it was deleted after delivery), but the phone can still use the checksum to recognise that a
@@ -134,7 +135,7 @@ Messages from the PC have a `type`, and an `id` when an answer is expected. The 
 | `contacts` | | `contacts: [{name, number}]` |
 | `files.list` | `path` (empty: the storages) | `entries: [{name, path, dir, size, time}]` |
 | `files.get` | `path`, `transfer` | after the upload |
-| `file` | `transfer`, `name`, `size`, `folder` (empty: Download) | |
+| `file` | `transfer`, `name`, `size`, `folder` (empty: Download); from a backup also `mtime`, `sha256` | with `sha256`: if that folder already has a file with this name and content, the phone doesn't store a second one and reports that as the transfer's error |
 | `notification.reply` / `.action` / `.dismiss` | `key`, `text` / `index` | |
 | `media` | `player`, `command`: play, pause, next, previous | |
 | `clipboard` | `text` | |

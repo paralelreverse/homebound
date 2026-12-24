@@ -309,6 +309,17 @@ The PC keeps the 1080p copies it made (about 10% extra space) so step 2's phone-
 available. To delete each copy once the phone has it instead, untick **Keep the copies** on the admin
 page's Videos tab, or set `"keep_small_copies": false` under `transcode` in `config.json`.
 
+### Single files, such as a deleted photo
+
+* **On the phone:** **Restore from a backup › Choose a backup… › Choose single files…**. Go through the folders or
+  search, tick the files and tap **Restore**. **Only deleted from the phone** lists what is no longer on that phone.
+  Photos show a small picture; tap it to see it larger.
+* **On the PC:** **Phones**, then the folder button next to the phone. Save a copy in Downloads, or put the file back
+  on the phone while it is connected. The backup itself is never changed.
+
+Files go back into the folder where they were, with their original date. If a different file has the same name, both
+are kept.
+
 ### By hand
 
 | What | How |

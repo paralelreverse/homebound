@@ -5,6 +5,12 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Look through a backup and get back single files** (claude)
+- Phone: "Choose single files…" when restoring: folders, search, small pictures, and a filter for what was deleted from the phone.
+- Desktop app: a folder button next to each phone opens its backup. Save a copy in Downloads or put a file back on the phone.
+- Files are checked before they are handed out, so a damaged copy is never restored; the mirror drive is used if it has a good one.
+- The PC and the phone both need this version.
+
 **Calendar backup and restore** (claude)
 - With at least one event in the calendar, every backup stored a new copy of it on the PC, even when nothing had changed.
 - A restored calendar brought back dates that had been deleted from a repeating event, and showed changed dates twice.
