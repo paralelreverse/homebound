@@ -400,7 +400,7 @@ private fun UnpairButton(onConfirm: () -> Unit) {
     if (ask) AlertDialog(
         onDismissRequest = { ask = false },
         title = { Text("Unpair?") },
-        text = { Text("Backups stop until you pair again. Everything already backed up stays on the PC.") },
+        text = { Text("Backups stop until you pair again. Everything already backed up stays on the PC, and continues from there when you pair again.") },
         confirmButton = { TextButton(onClick = { ask = false; onConfirm() }) { Text("Unpair") } },
         dismissButton = { TextButton(onClick = { ask = false }) { Text("Cancel") } },
     )

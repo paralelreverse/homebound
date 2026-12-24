@@ -5,6 +5,14 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Recognise a phone that is paired again** (claude)
+- After reinstalling the app, or after "Unpair", the PC took the same phone for a new one and stored everything a second time.
+  Now its backup continues in the same folder. "Unpair" on the PC sets the list of its files aside instead of deleting it.
+- Files deleted on the phone while the app wasn't installed are marked as deleted, so a restore doesn't bring them back.
+- Files whose drive was removed from the list meanwhile are sent again, unless another drive has a copy.
+- Pairing again by scanning the code, without unpairing in the app first, left older files out of the new backup.
+- Phones that are already paired are recognised once the updated app has made a backup. Double backups from before stay.
+
 **Honest status of text messages** (claude)
 - A text sent from the PC was shown as sent although the phone had no signal. The phone now waits for the mobile network's
   answer, and the PC shows "Sending…", "Sent", or "Not sent" with the reason and a "Try Again" button.

@@ -215,20 +215,47 @@ class HomeboundCore:
             c.execute("DELETE FROM pairing_tokens WHERE token_hash=?", (th,))
             restore_access = int(row["restore"] or 0)
         name = str(body.get("device_name") or "Android phone")[:80]
+        phone_key = self._phone_key(body)
+        known = phone_key and self.db.one("SELECT * FROM devices WHERE phone_key=?", (phone_key,))
+        if known:
+            restore_access = restore_access or known["restore_access"]
+        elif phone_key:
+            known = self.db.bring_back_phone(phone_key)
+        if known:
+            return self._pair_again(known["id"], name, body, ip, restore_access)
         device_id = secrets.token_hex(8)
         key = secrets.token_urlsafe(32)
         base = safe_component(name)
         folder, i = base, 2
-        while self.db.one("SELECT 1 FROM devices WHERE folder=?", (folder,)):
+        while self.db.one("SELECT 1 FROM devices WHERE folder=? UNION SELECT 1 FROM unpaired_devices WHERE folder=?",
+                          (folder, folder)):
             folder, i = f"{base} ({i})", i + 1
         self.db.execute(
-            "INSERT INTO devices(id, name, model, os, folder, key_hash, paired_at, last_seen, last_ip, restore_access) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO devices(id, name, model, os, folder, key_hash, paired_at, last_seen, last_ip, restore_access, "
+            "phone_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (device_id, name, str(body.get("model", ""))[:80], str(body.get("os", ""))[:80], folder,
-             hashlib.sha256(key.encode()).hexdigest(), time.time(), time.time(), ip, restore_access))
+             hashlib.sha256(key.encode()).hexdigest(), time.time(), time.time(), ip, restore_access, phone_key))
         self.events.log(f"Paired new phone '{name}' from {ip}", device_id=device_id)
         return {"device_id": device_id, "device_key": key, "server_id": self.config.get("server_id"),
-                "server_name": self.config.get("server_name")}
+                "server_name": self.config.get("server_name"), "continued": False}
+
+    @staticmethod
+    def _phone_key(body: dict) -> str | None:
+        phone_id = str(body.get("phone_id") or "")
+        return hashlib.sha256(phone_id.encode()).hexdigest() if len(phone_id) >= 32 else None
+
+    def _pair_again(self, device_id: str, name: str, body: dict, ip: str, restore_access: int) -> dict:
+        """The app was reinstalled, or the phone was unpaired: go on with its backup, in the same folder."""
+        key, now = secrets.token_urlsafe(32), time.time()
+        self.db.execute("UPDATE devices SET name=?, model=?, os=?, key_hash=?, paired_at=?, last_seen=?, last_ip=?, "
+                        "restore_access=? WHERE id=?",
+                        (name, str(body.get("model", ""))[:80], str(body.get("os", ""))[:80],
+                         hashlib.sha256(key.encode()).hexdigest(), now, now, ip, int(restore_access), device_id))
+        self.active_sessions.pop(device_id, None)
+        self.link.drop(device_id)  # the earlier key doesn't work any more
+        self.events.log(f"Paired with '{name}' again from {ip}. Its backup continues", device_id=device_id)
+        return {"device_id": device_id, "device_key": key, "server_id": self.config.get("server_id"),
+                "server_name": self.config.get("server_name"), "continued": True}
 
     def authenticate(self, header: str | None, ip: str) -> dict:
         if not header or not header.startswith("Bearer "):
@@ -253,6 +280,7 @@ class HomeboundCore:
             d["active"] = d["id"] in self.active_sessions
             d["session"] = self.active_sessions.get(d["id"])
             d.pop("key_hash", None)
+            d["recognisable"] = bool(d.pop("phone_key", None))  # its backup can continue after unpairing
             out.append(d)
         return out
 
@@ -265,8 +293,11 @@ class HomeboundCore:
                         device_id=device_id)
 
     def remove_device(self, device_id: str) -> None:
-        """Forget a phone.  Its backed-up files stay on the drives."""
-        name = self.db.one("SELECT name FROM devices WHERE id=?", (device_id,))
+        """Forget a phone.  Its backed-up files stay on the drives, and the list of them is set aside for when it
+        is paired again."""
+        name = self.db.one("SELECT name, phone_key FROM devices WHERE id=?", (device_id,))
+        if name and name["phone_key"] and self.db.one("SELECT 1 FROM files WHERE device_id=?", (device_id,)):
+            self.db.set_aside_phone(device_id)
         for table in ("files", "versions", "uploads", "transcodes"):
             self.db.execute(f"DELETE FROM {table} WHERE device_id=?", (device_id,))
         self.db.execute("DELETE FROM devices WHERE id=?", (device_id,))
@@ -280,6 +311,11 @@ class HomeboundCore:
         wants = 1 if body.get("replace_videos", True) else 0
         self.db.execute("UPDATE devices SET session_started=?, last_backup_started=?, wants_transcodes=? WHERE id=?",
                         (now, now, wants, dev["id"]))
+        phone_key = self._phone_key(body)
+        if phone_key and not dev["phone_key"]:  # paired with an app before 1.3: remember it from now on
+            self.db.execute("UPDATE devices SET phone_key=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM devices WHERE "
+                            "phone_key=? UNION SELECT 1 FROM unpaired_devices WHERE phone_key=?)",
+                            (phone_key, dev["id"], phone_key, phone_key))
         self.active_sessions[dev["id"]] = {"started": now, "touched": now, "files": 0, "bytes": 0, "current": ""}
         self.checker.phone_connected(dev["id"])
         if wants and self.config.transcode().get("enabled"):
@@ -364,10 +400,23 @@ class HomeboundCore:
 
     def _is_there(self, row) -> bool:
         """False if a backed-up file is known to be bad or turns out to be gone.  (Drive not connected: assume it's fine.)"""
+        if self._drive_removed(row):
+            return False
         if not row["problem"] and not self.checker.state(row, full=False):
             return True
         return self.checker.confirm(row, full=False) in ("", None) and not self.db.one(
             "SELECT 1 FROM files WHERE device_id=? AND path=? AND problem IS NOT NULL", (row["device_id"], row["path"]))
+
+    def _drive_removed(self, row) -> bool:
+        """The user took the file's drive out of the list, and no other drive has a copy."""
+        return not self.storage.location(row["location_id"]) and not self.checker.find_copy(row, full=False)
+
+    def known_files(self, dev: dict, after: str = "", limit: int = 1000) -> dict:
+        """One page of the files the PC believes to be on this phone.  After reinstalling, the app doesn't know what it
+        had backed up, so it compares: what was deleted meanwhile shouldn't come back with a restore."""
+        rows = self.db.query("SELECT path, category FROM files WHERE device_id=? AND deleted_on_device=0 AND path > ? "
+                             "ORDER BY path LIMIT ?", (dev["id"], after, limit + 1))
+        return {"items": [dict(r) for r in rows[:limit]], "next": rows[limit - 1]["path"] if len(rows) > limit else None}
 
     def _has_small_copy(self, job) -> bool:
         try:
@@ -553,7 +602,7 @@ class HomeboundCore:
         category, path, sha = up["category"], up["path"], up["sha256"]
         snapshot = category in SNAPSHOT_CATEGORIES
         old = self.db.one("SELECT * FROM files WHERE device_id=? AND path=?", (dev["id"], path))
-        if old and (old["problem"] or self.checker.state(old, full=False)):
+        if old and (old["problem"] or self.checker.state(old, full=False) or self._drive_removed(old)):
             self.checker.set_aside(old)  # missing or damaged: the new upload takes its place
             old = None
         if old and old["sha256"] == sha:

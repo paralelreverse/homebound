@@ -197,7 +197,7 @@ On TrueNAS or Docker, see [truenas/README.md](truenas/README.md).
 
 ```sh
 cd linux
-python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py -v
+python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py -v
 ```
 
 The end-to-end test starts the real HTTPS server and acts like a phone. It covers pairing (one-time
@@ -271,6 +271,11 @@ Requires Android 8.0 or newer.
    The file keeps its name and date, and the gallery is refreshed.
 
 ## Restoring
+
+### After reinstalling the app on the same phone
+
+Just pair it again. The PC recognises the phone and its backup continues: nothing is stored twice, also when you had
+unpaired it. (Not after a factory reset: then follow the steps for a new phone.)
 
 ### Onto a new phone (or the same one after a reset)
 

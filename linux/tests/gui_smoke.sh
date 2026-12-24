@@ -79,6 +79,12 @@ page storage; xdotool mousemove 600 500 click --repeat 20 --delay 30 5; sleep 1;
 click 817 743 3  # "Check Now"
 python3 -c 'import sqlite3, sys; sys.exit(not sqlite3.connect(sys.argv[1]).execute("SELECT 1 FROM events WHERE message LIKE ?", ("Backup check finished%",)).fetchone())' "$DB" \
     || fail "\"Check Now\" did nothing"
+# the same phone is paired again: still one phone, and the window with the code closes
+page phones; gapplication action $APP pair; sleep 4
+python3 "$TESTS/fake_phone.py" "$(app pair | grep '^homebound://')" "$OUT/asked.txt" > "$OUT/phone2.log" 2>&1 &
+for _ in $(seq 20); do grep -q connected "$OUT/phone2.log" && break; sleep 1; done; sleep 2; shot 8b-paired-again
+[ "$(python3 -c 'import sqlite3, sys; print(*sqlite3.connect(sys.argv[1]).execute("SELECT COUNT(*) FROM devices").fetchone())' "$DB")" = 1 ] \
+    || { cat "$OUT/phone2.log"; fail "a phone that was paired again counts as a new one"; }
 xdotool search --name '^Proto-link$' windowsize --sync 400 700; sleep 2; shot 9-narrow
 page messages; shot 10-narrow-messages
 stop

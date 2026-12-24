@@ -103,11 +103,11 @@ class ServerApi(
 
     fun hello() = get("/hello")
 
-    fun pair(token: String, deviceName: String, model: String, os: String) = post("/pair", JSONObject()
-        .put("token", token).put("device_name", deviceName).put("model", model).put("os", os))
+    fun pair(token: String, deviceName: String, model: String, os: String, phoneId: String) = post("/pair", JSONObject()
+        .put("phone_id", phoneId).put("token", token).put("device_name", deviceName).put("model", model).put("os", os))
 
-    fun sessionStart(replaceVideos: Boolean, manual: Boolean) =
-        post("/session/start", JSONObject().put("replace_videos", replaceVideos).put("manual", manual))
+    fun sessionStart(replaceVideos: Boolean, manual: Boolean, phoneId: String) =
+        post("/session/start", JSONObject().put("replace_videos", replaceVideos).put("manual", manual).put("phone_id", phoneId))
 
     fun sessionFinish(status: String, stats: JSONObject) =
         post("/session/finish", JSONObject().put("status", status).put("stats", stats))
@@ -127,6 +127,10 @@ class ServerApi(
 
     /** One page of this phone's files that are missing or damaged on the PC: {checking, items:[{path, sha256}], next}. */
     fun lostFiles(after: String?) = client.newCall(request(url("/files/lost", "after" to after)).get().build())
+        .execute().use { it.json() }
+
+    /** One page of the files the PC believes to be on this phone. */
+    fun knownFiles(after: String?) = client.newCall(request(url("/files/known", "after" to after)).get().build())
         .execute().use { it.json() }
 
     fun reportDeleted(paths: List<String>) = post("/files/deleted", JSONObject().put("paths", JSONArray(paths)))
