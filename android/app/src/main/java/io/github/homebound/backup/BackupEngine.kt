@@ -326,7 +326,7 @@ class BackupEngine(
     private fun reportDeleted(api: ServerApi, files: List<Item>, enabled: Set<Category>) {
         val cats = enabled.filter { it in setOf(Category.PHOTOS, Category.VIDEOS, Category.MUSIC, Category.FILES) }
             .map { it.key }.toSet()
-        val mounted = Volumes.list(ctx).map { it.id + "/" }
+        val mounted = Volumes.list(ctx).filter { it.root.canRead() }.map { it.id + "/" }
         val seen = files.mapTo(HashSet()) { it.path }
         // Not being in the scan isn't enough: hidden files may just have been switched off, or a folder couldn't be read.
         val missing = index.missingFrom(seen, cats).filter { p ->

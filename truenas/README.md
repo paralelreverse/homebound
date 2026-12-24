@@ -32,15 +32,15 @@ In **System › Shell** (or over SSH as an admin user):
 cd /mnt/tank/apps/homebound            # any dataset is fine
 git clone <this repository> src        # or copy the repository folder there
 cd src
-sudo docker build -t homebound:1.3.0 -f truenas/Dockerfile .
+sudo docker build -t homebound:1.3.1 -f truenas/Dockerfile .
 ```
 
 It's based on Debian 13 with ffmpeg 7 and the Intel/AMD VA-API drivers. If you'd rather build on
 another machine:
 
 ```sh
-docker build -t homebound:1.3.0 -f truenas/Dockerfile .
-docker save homebound:1.3.0 | ssh admin@nas sudo docker load
+docker build -t homebound:1.3.1 -f truenas/Dockerfile .
+docker save homebound:1.3.1 | ssh admin@nas sudo docker load
 ```
 
 ## 3. Install the app
@@ -91,7 +91,7 @@ Pull the new version, build the image again with the new tag, change `image:` in
 ## Without TrueNAS
 
 ```sh
-docker build -t homebound:1.3.0 -f truenas/Dockerfile .
+docker build -t homebound:1.3.1 -f truenas/Dockerfile .
 # edit truenas/docker-compose.yml (paths, password), then:
 docker compose -f truenas/docker-compose.yml up -d
 ```
