@@ -1,50 +1,107 @@
 #!/bin/bash
-# Starts the installed Flatpak on a virtual screen, checks that its windows open, and saves screenshots.
+# Starts the desktop app on a virtual screen, checks that its windows open and that the phone pages work
+# with a stand-in phone, and saves screenshots.
 #   dbus-run-session -- xvfb-run -a -s "-screen 0 1000x860x24" linux/tests/gui_smoke.sh <output folder>
+# It tests the installed Flatpak. With HOMEBOUND_SOURCE=1 it runs the code in this folder instead.
 set -euo pipefail
 APP=io.github.homebound.Homebound
 OUT=$(realpath "$1")
-CONFIG=$HOME/.var/app/$APP/config/homebound/config.json
+TESTS=$(realpath "$(dirname "$0")")
 export GSK_RENDERER=cairo
+if [ -n "${HOMEBOUND_SOURCE:-}" ]; then
+    CONFIG=$HOME/.config/homebound/config.json
+    DB=$HOME/.local/share/homebound/homebound.sqlite3
+    app() { (cd "$TESTS/.." && exec python3 -m homebound "$@"); }
+else
+    CONFIG=$HOME/.var/app/$APP/config/homebound/config.json
+    DB=$HOME/.var/app/$APP/data/homebound/homebound.sqlite3
+    app() { flatpak run --env=GSK_RENDERER=cairo $APP "$@"; }
+fi
 
 openbox & WM=$!
-trap 'flatpak kill $APP 2>/dev/null || true; kill $WM 2>/dev/null || true' EXIT
+trap 'gapplication action $APP quit 2>/dev/null || true; kill $WM ${PHONE:-} 2>/dev/null || true' EXIT
 
 start() {
-    flatpak run --env=GSK_RENDERER=cairo $APP >> "$OUT/gui.log" 2>&1 &
+    app >> "$OUT/gui.log" 2>&1 &
     for _ in $(seq 60); do
-        xdotool search --name '^Homebound$' > /dev/null 2>&1 && { sleep 4; return; }
+        xdotool search --name '^Proto-link$' > /dev/null 2>&1 && { sleep 4; return; }
         sleep 1
     done
     echo "The window did not open:"; cat "$OUT/gui.log"; exit 1
 }
 shot() { import -window root "$OUT/$1.png"; }
 stop() { gapplication action $APP quit; sleep 3; }
+click() { xdotool mousemove "$1" "$2" click 1; sleep "${3:-1}"; }
+page() { gapplication action $APP page "'$1'"; sleep 2; }
+running() { gdbus call --session -d org.freedesktop.DBus -o / -m org.freedesktop.DBus.NameHasOwner $APP | grep -q true; }
 
 accepted() { grep -q '"alpha_accepted": true' "$CONFIG"; }
-fail() { shot failed; echo "$1"; cat "$OUT/gui.log"; exit 1; }
+fail() { shot failed; echo "FAILED: $1"; cat "$OUT/gui.log"; exit 1; }
+asked() { sleep 1; grep -q "$1" "$OUT/asked.txt" || { cat "$OUT/asked.txt"; fail "the phone was not asked: $1"; }; }
 
 # 1. first start: declining the alpha notice closes the app
 start; shot 1-first-start
 xdotool key Escape; sleep 4
 accepted && fail "declining the notice counted as accepting it"
-flatpak ps --columns=application | grep -q $APP && fail "the app kept running after the notice was declined"
+running && fail "the app kept running after the notice was declined"
 
 # 2. accepting it with a click.  The window is always in the same place on this screen; if the notice's
 #    text changes, see failed.png for where the button is now.
 start; accepted && fail "the notice was accepted without a click"
-xdotool mousemove 500 515 click 1; sleep 3
+click 500 515 3
 accepted || fail "clicking 'I Understand and Accept' did nothing"
 stop
 
 # 3. the main window with a drive whose name isn't valid markup, then the pairing code
 mkdir -p "$HOME/R&D drive"
-flatpak run $APP add-location "$HOME/R&D drive"
-start; shot 2-main-window
+app add-location "$HOME/R&D drive"
+start; page storage; shot 2-storage
 gapplication action $APP pair; sleep 4; shot 3-pairing
+xdotool key Escape; sleep 1
+
+# 4. a phone connects; its pages show what it reports
+python3 "$TESTS/fake_phone.py" "$(app pair | grep '^homebound://')" "$OUT/asked.txt" > "$OUT/phone.log" 2>&1 & PHONE=$!
+for _ in $(seq 20); do grep -q connected "$OUT/phone.log" && break; sleep 1; done
+grep -q connected "$OUT/phone.log" || { cat "$OUT/phone.log"; fail "the stand-in phone could not connect"; }
+sleep 3
+page overview; shot 4-overview
+gdbus call --session -d $APP -o /io/github/homebound/Devices -m io.github.homebound.Devices.List | tee "$OUT/devices.txt"
+grep -q 'Galaxy Buds2 Pro.*"battery": 55' "$OUT/devices.txt" || fail "the desktop does not get the phone's devices"
+page messages; asked '"sms.threads"'; click 330 215 2; asked '"sms.messages"'; shot 5-messages
+xdotool type --delay 40 "On my way"; xdotool key Return; asked '"text": "On my way"'; shot 5a-sending
+sleep 4; shot 5b-not-sent
+click 913 712 4  # "Try Again"
+shot 5c-sent; [ "$(grep -c '"text": "On my way"' "$OUT/asked.txt")" = 2 ] || fail "Try Again did not send the text again"
+page notifications; shot 6-notifications
+page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
+page phones; shot 8-phones
+page storage; xdotool mousemove 600 500 click --repeat 20 --delay 30 5; sleep 1; shot 11-backup-check
+click 817 743 3  # "Check Now"
+python3 -c 'import sqlite3, sys; sys.exit(not sqlite3.connect(sys.argv[1]).execute("SELECT 1 FROM events WHERE message LIKE ?", ("Backup check finished%",)).fetchone())' "$DB" \
+    || fail "\"Check Now\" did nothing"
+xdotool search --name '^Proto-link$' windowsize --sync 400 700; sleep 2; shot 9-narrow
+page messages; shot 10-narrow-messages
 stop
 
-if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|from markup|refresh failed' "$OUT/gui.log"; then
+# 5. the phone stopped backing up nine days ago, and the user was told before the restart
+app status > "$OUT/status.txt"; grep -q "Needs attention" "$OUT/status.txt" && fail "warnings although all is well"
+python3 - "$DB" <<'END'
+import json, sqlite3, sys, time
+db, old = sqlite3.connect(sys.argv[1]), time.time() - 9 * 86400
+db.execute("UPDATE devices SET paired_at=1, last_backup_ok=?", (old,))
+ids = [r[0] for r in db.execute("SELECT id FROM devices")]
+db.execute("INSERT OR REPLACE INTO meta VALUES ('alerts', ?)",
+           (json.dumps({f"phone:{i}": {"since": old, "told": time.time(), "alert": {}} for i in ids}),))
+db.commit()
+END
+start; sleep 5; page storage; shot 12-warning-banner; page phones; sleep 1; shot 13-warning
+app status > "$OUT/status.txt"
+grep -q "for 9 days" "$OUT/status.txt" || { cat "$OUT/status.txt"; fail "no warning about a phone that stopped backing up"; }
+stop
+
+# The two exceptions are missing services of the test machine, not of the app.
+if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|Gtk-WARNING|Adwaita-WARNING|from markup|refresh failed' "$OUT/gui.log" \
+        | grep -vE 'accessibility bus|portal monitor'; then
     cat "$OUT/gui.log"; exit 1
 fi
 echo "GUI smoke test passed"

@@ -65,7 +65,7 @@ fun pinnedClient(fingerprint: String, network: Network?, readTimeoutSec: Long = 
         .build()
 }
 
-/** Client for the Homebound PC (see docs/PROTOCOL.md). */
+/** Client for the Proto-link PC (see docs/PROTOCOL.md). */
 class ServerApi(
     val host: String,
     val port: Int,
@@ -125,6 +125,10 @@ class ServerApi(
         return (0 until res.length()).associate { res.getJSONObject(it).let { r -> r.getString("path") to r.getString("status") } }
     }
 
+    /** One page of this phone's files that are missing or damaged on the PC: {checking, items:[{path, sha256}], next}. */
+    fun lostFiles(after: String?) = client.newCall(request(url("/files/lost", "after" to after)).get().build())
+        .execute().use { it.json() }
+
     fun reportDeleted(paths: List<String>) = post("/files/deleted", JSONObject().put("paths", JSONArray(paths)))
 
     /** Returns (upload id, offset the PC already has). */
@@ -181,11 +185,12 @@ class ServerApi(
             "after" to after, "limit" to "2000", "deleted" to if (includeDeleted) "1" else null)).get().build())
             .execute().use { it.json() }
 
-    /** Downloads one backed-up file (or its phone-sized copy), resuming at dest.length(). */
-    fun downloadRestoreFile(source: String, path: String, small: Boolean, dest: File,
+    /** Downloads one backed-up file (or its phone-sized copy), resuming at dest.length().
+     *  [verify]: what came last time was wrong, so the PC checks its copy first and uses another one if needed. */
+    fun downloadRestoreFile(source: String, path: String, small: Boolean, dest: File, verify: Boolean,
                             cancelled: () -> Boolean, onBytes: (Long) -> Unit) =
-        download(url("/restore/$source/file", "path" to path, "small" to if (small) "1" else null),
-            dest, cancelled, onBytes)
+        download(url("/restore/$source/file", "path" to path, "small" to if (small) "1" else null,
+            "verify" to if (verify) "1" else null), dest, cancelled, onBytes)
 
     private fun download(url: HttpUrl, dest: File, cancelled: () -> Boolean, onBytes: (Long) -> Unit) {
         val start = if (dest.exists()) dest.length() else 0L
@@ -207,6 +212,65 @@ class ServerApi(
             }
         }
     }
+
+    // --------------------------------------------------------------- phone link
+    private val linkClient by lazy {
+        // The PC sends something at least every 40 seconds.
+        client.newBuilder().readTimeout(100, TimeUnit.SECONDS).build()
+    }
+    @Volatile private var linkCall: okhttp3.Call? = null
+
+    /** Opens the stream of messages from the PC. The caller closes the response. */
+    fun openLink(): Response {
+        val call = linkClient.newCall(request("/link/stream").get().build())
+        linkCall = call
+        val r = call.execute()
+        if (!r.isSuccessful) r.use { it.json() }
+        return r
+    }
+
+    fun closeLink() = linkCall?.cancel()
+
+    fun linkEvents(events: JSONArray) = post("/link/events", JSONObject().put("events", events))
+
+    /** Like [linkEvents], but fails within seconds when the PC is asleep or gone. */
+    fun linkTell(events: JSONArray) {
+        val body = JSONObject().put("events", events).toString().toRequestBody(json)
+        client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+            .newCall(request("/link/events").post(body).build()).execute().use { it.json() }
+    }
+
+    /** Announces a file this phone wants to send; returns the id for [linkUpload]. */
+    fun linkAnnounce(name: String, size: Long): String =
+        post("/link/transfers", JSONObject().put("name", name).put("size", size)).getString("id")
+
+    fun linkUpload(id: String, input: java.io.InputStream, length: Long) {
+        val body = object : RequestBody() {
+            override fun contentType() = octets
+            override fun contentLength() = length
+            override fun writeTo(sink: BufferedSink) {
+                val buf = ByteArray(256 * 1024)
+                var left = length
+                while (left > 0) {
+                    val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                    if (n < 0) throw IOException("The file changed while it was being sent.")
+                    sink.write(buf, 0, n)
+                    left -= n
+                }
+            }
+        }
+        client.newCall(request("/link/transfers/$id").put(body).build()).execute().use { it.json() }
+    }
+
+    fun linkDownload(id: String, out: java.io.OutputStream) =
+        client.newCall(request("/link/transfers/$id").get().build()).execute().use { r ->
+            if (!r.isSuccessful) r.json()
+            r.body!!.byteStream().copyTo(out, 256 * 1024)
+        }
+
+    /** Tells the PC whether a file it offered was stored. */
+    fun linkResult(id: String, error: String?) =
+        post("/link/transfers/$id/result", JSONObject().apply { if (error != null) put("error", error) })
 
     fun transcodeReplaced(sha: String) = post("/transcodes/$sha/replaced")
     fun transcodeDiscard(sha: String) = post("/transcodes/$sha/discard")

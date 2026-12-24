@@ -35,6 +35,8 @@ fun formatBytes(n: Long): String = when {
     else -> "$n B"
 }
 
+private fun files(n: Int) = if (n == 1) "1 file" else "$n files"
+
 fun sha256File(file: File, cancelled: () -> Boolean = { false }): String {
     val md = MessageDigest.getInstance("SHA-256")
     FileInputStream(file).use { input ->
@@ -56,8 +58,9 @@ fun sha256File(file: File, cancelled: () -> Boolean = { false }): String {
  *  2. export messages / call log / contacts / calendar / app list
  *  3. scan storage; skip what the local index says is unchanged
  *  4. hash the rest, ask the PC which ones it already has, upload the others (resumable)
- *  5. tell the PC which files disappeared from the phone (it keeps them)
- *  6. fetch 1080p copies of large videos the PC has finished and swap them in
+ *  5. ask the PC which backed-up files it lost (deleted, damaged drive) and send those again
+ *  6. tell the PC which files disappeared from the phone (it keeps them)
+ *  7. fetch 1080p copies of large videos the PC has finished and swap them in
  */
 class BackupEngine(
     private val ctx: Context,
@@ -69,6 +72,7 @@ class BackupEngine(
         private val running = AtomicBoolean(false)
         val isRunning get() = running.get()
         private const val VIDEO_WAIT_MS = 30 * 60 * 1000L
+        private const val CHECK_WAIT_MS = 60 * 1000L
     }
 
     private val settings = Settings(ctx)
@@ -77,6 +81,9 @@ class BackupEngine(
     private var uploadedBytes = 0L
     private var checkedFiles = 0
     private var failedFiles = 0
+    private var resentFiles = 0
+    private var resentBytes = 0L
+    private var lostFiles = 0
     private var replacedVideos = 0
     private var freedBytes = 0L
     private var lastProgressAt = 0L
@@ -110,6 +117,7 @@ class BackupEngine(
         var error: String? = null
         try {
             val start = api.sessionStart(settings.replaceVideos, manual)
+            Warnings.fromPc(ctx, start)
             log("Home! Connected to ${settings.serverName} (${ep.host})")
             if (start.optInt("locations_online", 1) == 0) {
                 throw ApiException(507, "storage_unavailable",
@@ -128,8 +136,10 @@ class BackupEngine(
             checkCancelled()
 
             backUp(api, exports + files)
+            resendLost(api, exports + files, storageOk)
             if (storageOk && files.isNotEmpty()) reportDeleted(api, files, enabled)
             if (settings.replaceVideos && storageOk) swapVideos(api)
+            if (Warnings.filesLeftOut(ctx)) status = "photos and files left out, the phone doesn't allow access"
         } catch (e: CancelledException) {
             status = "interrupted"
             error = "Interrupted"
@@ -143,20 +153,24 @@ class BackupEngine(
         } finally {
             val stats = JSONObject().put("uploaded_files", uploadedFiles).put("uploaded_bytes", uploadedBytes)
                 .put("checked_files", checkedFiles).put("failed_files", failedFiles)
+                .put("resent_files", resentFiles).put("lost_files", lostFiles)
                 .put("videos_replaced", replacedVideos).put("freed_bytes", freedBytes)
             runCatching { api.sessionFinish(status, stats) }
         }
         val parts = mutableListOf<String>()
-        if (uploadedFiles > 0) parts += "$uploadedFiles new files (${formatBytes(uploadedBytes)})"
+        val newFiles = uploadedFiles - resentFiles
+        if (newFiles > 0) parts += "$newFiles new files (${formatBytes(uploadedBytes - resentBytes)})"
         if (replacedVideos > 0) parts += "$replacedVideos videos shrunk, ${formatBytes(freedBytes)} freed"
         if (failedFiles > 0) parts += "$failedFiles files could not be read"
         val summary = when {
             error != null -> error
-            parts.isEmpty() -> "Everything is backed up"
+            Warnings.filesLeftOut(ctx) -> "Photos and files are not backed up: allow “All files access”"
+            parts.isEmpty() -> if (lostFiles > 0) "Everything on this phone is backed up" else "Everything is backed up"
             else -> "Backed up " + parts.joinToString(" · ")
-        }
+        } + (if (resentFiles > 0) "\nSent ${files(resentFiles)} again, missing or damaged on the PC" else "") +
+            (if (lostFiles > 0) "\n${files(lostFiles)} missing or damaged on the PC, and no longer on this phone" else "")
         log(summary)
-        if (error == null) settings.lastBackup = System.currentTimeMillis()
+        if (error == null) settings.lastBackup = System.currentTimeMillis() else settings.lastErrorAt = System.currentTimeMillis()
         settings.lastResult = summary
         return Outcome(true, summary, uploadedFiles > 0 || replacedVideos > 0, error)
     }
@@ -229,6 +243,51 @@ class BackupEngine(
         report(p(""), force = true)
     }
 
+    /**
+     * The PC checks at every backup whether its files are still there. Files it lost are sent again,
+     * although the local index says that they are backed up.
+     */
+    private fun resendLost(api: ServerApi, items: List<Item>, storageOk: Boolean) {
+        val here by lazy { items.associateBy { it.path } }
+        val deadline = System.currentTimeMillis() + CHECK_WAIT_MS
+        val before = uploadedFiles
+        val bytesBefore = uploadedBytes
+        val handled = HashSet<String>()
+        var after: String? = null
+        try {
+            while (true) {
+                checkCancelled()
+                val page = api.lostFiles(after)
+                val list = page.getJSONArray("items")
+                val lost = (0 until list.length()).map { list.getJSONObject(it) }.filter { handled.add(it.getString("path")) }
+                for (l in lost) {
+                    val path = l.getString("path")
+                    // Gone for good: deleted here too, or a video of which this phone only has the small copy.
+                    // (Files in a category that is switched off or on an SD card that isn't inserted don't count.)
+                    val gone = if (path in here) index.get(path).let {
+                        it != null && it.state != LocalIndex.STATE_HASHED && it.sha256 != l.getString("sha256") }
+                    else storageOk && Volumes.fileFor(ctx, path)?.exists() == false
+                    if (gone) lostFiles++
+                }
+                val again = lost.mapNotNull { here[it.getString("path")] }
+                if (again.isNotEmpty()) {
+                    index.markNotBackedUp(again.map { it.path })
+                    backUp(api, again)
+                }
+                if (!page.isNull("next")) { after = page.getString("next"); continue }
+                if (!page.optBoolean("checking") || System.currentTimeMillis() > deadline) break
+                after = null
+                report(Progress("Checking the backup on the PC…"), force = true)
+                Thread.sleep(1000)
+            }
+        } catch (e: ApiException) {
+            if (e.error != "not_found") throw e // not_found: an older PC that doesn't know this question
+        } finally {
+            resentFiles = uploadedFiles - before
+            resentBytes = uploadedBytes - bytesBefore
+        }
+    }
+
     /** Resumable upload of one file.  Returns false if the file changed while we were reading it. */
     private fun upload(api: ServerApi, item: Item, sha: String, onBytes: (Long) -> Unit): Boolean {
         fun unchanged() = item.file.exists() && item.file.length() == item.size && item.file.lastModified() == item.mtime
@@ -254,7 +313,8 @@ class BackupEngine(
             api.completeUpload(id)
             true
         } catch (e: ApiException) {
-            if (e.status == 422) false else throw e // 422: content changed during upload, try next time
+            // 422: the content isn't what the checksum says. Try next time, with a freshly computed one.
+            if (e.status == 422) { index.remove(listOf(item.path)); false } else throw e
         }
     }
 
@@ -289,7 +349,8 @@ class BackupEngine(
                 } catch (e: CancelledException) {
                     throw e
                 } catch (e: ApiException) {
-                    throw e
+                    // The PC can't confirm that its original is safe, so this phone keeps its own.
+                    if (e.error == "original_not_safe") log(e.message.orEmpty()) else throw e
                 } catch (e: IOException) {
                     log("Could not swap ${it.getString("path").substringAfterLast('/')}: ${e.message}")
                 }
@@ -331,6 +392,8 @@ class BackupEngine(
 
         val tmp = File(dir, ".${file.name}.homebound-part")
         report(Progress("Getting small copies of videos", file.name, 0, 0, 0, outSize), force = true)
+        // A finished download from an interrupted run: get it again, because the PC checks the original at that moment.
+        if (tmp.length() >= outSize) tmp.delete()
         var got = if (tmp.exists()) tmp.length() else 0L
         api.downloadTranscode(sha, tmp, cancelled) { n ->
             got += n
