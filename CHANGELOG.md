@@ -23,6 +23,14 @@ notifications, calls, files, clipboard, music and "find my phone" on the PC (see
   A phone that left during a transfer was logged as a server error.
 - PC: "Your phone is ringing" was shown even when the phone had refused.
 
+**Tested**
+- 3 new server tests; all 66 pass. The desktop test types a text, opens another conversation, presses Enter there (nothing
+  is sent), and finds the text again in the first one.
+- Android 16 emulator against the real server: a 4K video edited during the download stayed as it was; a swap the PC didn't
+  hear of was reported at the next backup; a hidden file wasn't reported as deleted, a really deleted photo was.
+- **Not tested:** real phones, choosing between two phones on a real desktop, and the changed warning after one of several
+  problems is solved.
+
 **Safe group messages** (claude)
 - A group message looked like a conversation with one of its members, and a reply went only to that person. The PC now shows
   everybody in the group and who wrote each message. It doesn't send replies to a group, and says why.
