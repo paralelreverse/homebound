@@ -10,7 +10,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from ..link import LinkError
+from ..link import LinkError, same_number
 from .window import Section, action_row, human, when
 
 FEATURE_NAMES = {"notifications": "notifications", "messages": "text messages", "calls": "calls", "files": "files",
@@ -158,7 +158,9 @@ class OverviewPage(LinkPage):
         self.stack.add_named(page, "content")
 
     def _ring(self):
-        self.ask("ring", on=True)
+        self.ask("ring", lambda _r: self._ringing(), on=True)
+
+    def _ringing(self):
         dlg = Adw.AlertDialog(heading="Your phone is ringing", body="It stops by itself after a minute.")
         dlg.add_response("stop", "Found It")
         dlg.connect("response", lambda *_: self.ask("ring", on=False))
@@ -250,6 +252,8 @@ class MessagesPage(LinkPage):
         self.oldest = None
         self.contacts: list[dict] | None = None
         self.sending: tuple | None = None    # (number, text, key, time) of a text the phone hasn't confirmed to have
+        self.device: str | None = None       # the phone these conversations are from
+        self.drafts: dict[str, str] = {}     # number -> text that was typed but not sent
 
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.list.connect("row-activated", lambda _l, row: self.open(row.thread))
@@ -299,6 +303,13 @@ class MessagesPage(LinkPage):
 
     def load(self):
         self.contacts = None
+        if self.device != self.win.device_id:  # another phone: nothing on screen belongs to it
+            self.device, self.current, self.threads, self.drafts = self.win.device_id, None, [], {}
+            self.entry.set_text("")
+            clear(self.list)
+            clear(self.bubbles)
+            self.right.set_visible_child_name("empty")
+            self.split.set_show_content(False)
         self.ask("sms.threads", self._on_threads)
 
     def changed(self):
@@ -333,18 +344,22 @@ class MessagesPage(LinkPage):
         if self.current and self.current["id"] is None:
             t = self._thread_with(self.current["number"])
             if t:
+                self.current["number"] = t["number"]  # maybe written differently; keeps what is being typed
                 self.open(t)
 
     def _thread_with(self, number: str) -> dict | None:
         """The conversation with this person alone."""
-        digits = "".join(c for c in number if c.isdigit())[-7:]
-        return next((t for t in self.threads if digits and "".join(c for c in t["number"] if c.isdigit()).endswith(digits)), None)
+        return next((t for t in self.threads if same_number(t["number"], number)), None)
 
     def _write_to(self, person: dict):
         self.open(self._thread_with(person["number"]) or {"id": None, **person})
 
     def open(self, t: dict):
+        # What was typed stays with its conversation; it must not go to the next person.
+        if self.current and self.current["number"]:
+            self.drafts[self.current["number"]] = self.entry.get_text()
         self.current = t
+        self.entry.set_text(self.drafts.pop(t["number"], ""))
         group = t.get("group") or []
         self.title.set_label(t["name"] or t["number"] or "Unknown")
         self.title.set_tooltip_text("\n".join(f"{p['name']} {p['number']}".strip() for p in group) or t["number"])
@@ -424,9 +439,15 @@ class MessagesPage(LinkPage):
         text = self.entry.get_text().strip()
         if not text or not self.current or not self.current["number"]:
             return
+        number = self.current["number"]
         self.entry.set_sensitive(False)
 
         def done(error):
+            here = self.current and self.current["number"] == number
+            if not here:                     # another conversation was opened meanwhile
+                if not error:
+                    self.drafts.pop(number, None)
+                return
             self.entry.set_sensitive(True)
             self.entry.grab_focus()
             if not error:
@@ -453,7 +474,7 @@ class MessagesPage(LinkPage):
         def show(r=None):
             if r is not None:
                 self.contacts = r.get("contacts", [])
-            ContactDialog(self.contacts, lambda c: self.open({"id": None, **c})).present(self.win)
+            ContactDialog(self.contacts, self._write_to).present(self.win)
         if self.contacts is None:
             self.ask("contacts", show)
         else:
@@ -628,6 +649,7 @@ class FilesPage(LinkPage):
     def __init__(self, win):
         super().__init__(win)
         self.path = ""
+        self.device: str | None = None       # the phone this folder is on
         self.names = {"": "Phone"}
         self.up = icon_button("go-up-symbolic", "Up", self._up)
         self.where = label("", "heading", ellipsize=Pango.EllipsizeMode.START, hexpand=True, xalign=0)
@@ -646,6 +668,9 @@ class FilesPage(LinkPage):
         self.stack.add_named(view, "content")
 
     def load(self):
+        if self.device != self.win.device_id:
+            self.device, self.path = self.win.device_id, ""
+            clear(self.list)
         self.go(self.path)
 
     def _up(self):

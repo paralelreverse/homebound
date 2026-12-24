@@ -76,11 +76,10 @@ object Warnings {
         val keep = JSONObject()
         for (id in told.keys()) if (found.any { it.id == id } || now - told.getLong(id) in 0 until DAY) keep.put(id, told.getLong(id))
         val solved = told.keys().asSequence().any { id -> found.none { it.id == id } }
-        if (found.isEmpty() || !s.warnings || (solved && new.isEmpty())) notifications.cancelWarning()
-        else if (new.isNotEmpty()) {
-            for (w in new) { keep.put(w.id, now); ActivityLog.add(ctx, "${w.title}. ${w.text}") }
-            notifications.warning(found)
-        }
+        for (w in new) { keep.put(w.id, now); ActivityLog.add(ctx, "${w.title}. ${w.text}") }
+        if (found.isEmpty() || !s.warnings) notifications.cancelWarning()
+        // One of several problems was solved: name only the others, unless the user already swiped it away.
+        else if (new.isNotEmpty() || (solved && notifications.warningShown())) notifications.warning(found)
         s.warningsTold = keep.toString()
     }
 

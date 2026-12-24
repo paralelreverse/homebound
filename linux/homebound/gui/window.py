@@ -321,7 +321,7 @@ class MainWindow(Adw.ApplicationWindow):
         def finish(reply, error):
             if error:
                 self.toast(error)
-            elif on_answer:
+            elif on_answer and device == self.device_id:  # not when another phone was chosen meanwhile
                 on_answer(reply)
             if on_done:
                 on_done(error)

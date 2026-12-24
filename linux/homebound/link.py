@@ -43,6 +43,14 @@ def unique_path(folder: Path, name: str) -> Path:
     return path
 
 
+def same_number(a: str, b: str) -> bool:
+    """The same phone number, written with or without its country code: +49 170 1234567, 0170 1234567.
+    When in doubt it says no: a text to the wrong person is worse than a conversation shown as new."""
+    a, b = ("".join(c for c in n if c.isdigit()).lstrip("0") for n in (a, b))
+    short, long = sorted((a, b), key=len)
+    return bool(short) and (short == long or len(short) >= 7 and long.endswith(short))
+
+
 def _percent(value) -> int | None:
     return value if isinstance(value, int) and 0 <= value <= 100 else None
 
@@ -389,6 +397,11 @@ class LinkManager:
         t = self.transfer(dev, tid, "out")
         t["state"] = "active"
         return t
+
+    def interrupted(self, t: dict) -> None:
+        """The phone stopped fetching a file we offered."""
+        if t["state"] == "active":
+            self._finish(t, "The connection was interrupted.")
 
     def file_result(self, dev: dict, tid: str, error: str = "") -> None:
         """The phone says whether it has stored a file we offered."""

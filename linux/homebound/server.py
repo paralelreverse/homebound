@@ -104,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
         except LinkError as e:
             self._drain_or_close()
             self._json({"error": "link", "message": str(e)}, 409)
-        except ConnectionError:
+        except (ConnectionError, TimeoutError, ssl.SSLError):  # the phone left, which is nothing special
             self.close_connection = True
         except Exception as e:  # noqa: BLE001
             log.exception("request failed")
@@ -350,7 +350,13 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": True})
 
     def h_link_download(self, dev, tid):
-        self._send_file(Path(self._link().outgoing(dev, tid)["path"]))
+        link = self._link()
+        t = link.outgoing(dev, tid)
+        try:
+            self._send_file(Path(t["path"]))
+        except OSError:  # nobody will report the result any more
+            link.interrupted(t)
+            raise
 
     def h_link_result(self, dev, tid):
         self._link().file_result(dev, tid, str(self._body().get("error") or ""))

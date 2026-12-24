@@ -164,8 +164,8 @@ object Texts {
                 list += JSONObject().put("date", o.date).put("text", o.text).putState(o.shown, o.shownError)
             }
         }
-        ctx.contentResolver.query(Mms.CONTENT_URI, arrayOf(Mms.DATE, Mms._ID, Mms.MESSAGE_BOX), "${Mms.THREAD_ID}=? AND ${Mms.DATE}<? AND ${Mms.MESSAGE_BOX}<>${Mms.MESSAGE_BOX_DRAFTS}",
-            arrayOf("$thread", "${before / 1000}"), "${Mms.DATE} DESC")?.use { c ->
+        ctx.contentResolver.query(Mms.CONTENT_URI, arrayOf(Mms.DATE, Mms._ID, Mms.MESSAGE_BOX), "${Mms.THREAD_ID}=? AND ${Mms.DATE}<=? AND ${Mms.MESSAGE_BOX}<>${Mms.MESSAGE_BOX_DRAFTS}",
+            arrayOf("$thread", "${(before - 1) / 1000}"), "${Mms.DATE} DESC")?.use { c ->
             while (c.moveToNext() && c.position < PAGE) list += JSONObject().put("date", c.getLong(0) * 1000)
                 .put("text", mmsText(ctx, c.getLong(1))).putState(mmsState(c.getInt(2))).put("mms", true)
                 .putFrom(if (all != null) all.size > 1 else groupOf(ctx, c.getLong(1), sent = false) != null) { mmsPeople(ctx, c.getLong(1)).first }

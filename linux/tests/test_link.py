@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_e2e import PhoneClient, free_port  # noqa: E402
 
 from homebound.core import HomeboundCore  # noqa: E402
-from homebound.link import LinkError, unique_path  # noqa: E402
+from homebound.link import LinkError, same_number, unique_path  # noqa: E402
 
 
 def wait_for(check, what="condition", seconds=8):
@@ -278,6 +278,39 @@ class PhoneLink(unittest.TestCase):
         self.core.remove_device(dev)
         self.assertTrue(p.ended.wait(5))
         self.assertEqual(c.call("GET", "/api/v1/link/stream")[0], 401)
+
+    def test_a_file_the_phone_stopped_fetching_has_failed(self):
+        big, start = self.tmp / "big.bin", time.time()
+        with open(big, "wb") as f:
+            f.truncate(64 << 20)
+        t = self.link.offer_file(self.a_id, big)
+        c = self.a.conn()
+        c.request("GET", f"/api/v1/link/transfers/{t['id']}", headers={"Authorization": self.a.auth})
+        self.assertEqual(len(c.getresponse().read(1000)), 1000)
+        c.sock.shutdown(socket.SHUT_RDWR)
+        c.close()
+        wait_for(lambda: t["state"] == "failed", f"the transfer to fail {t}")
+        self.assertIn("interrupted", t["error"])
+        # A phone that leaves is not an error of the server.
+        self.assertEqual([e for e in self.core.events.recent() if e["ts"] >= start and e["level"] == "error"], [])
+
+    def test_a_backup_that_was_cut_off_does_not_run_forever(self):
+        def active():
+            return next(d["active"] for d in self.core.list_devices() if d["id"] == self.a_id)
+        self.assertEqual(self.a.call("POST", "/api/v1/session/start", {})[0], 200)
+        self.assertTrue(active())
+        self.core.active_sessions[self.a_id]["touched"] -= 3600
+        self.assertFalse(active())
+        self.assertEqual(self.a.call("POST", "/api/v1/session/finish", {})[0], 200)
+
+    def test_same_number(self):
+        for a, b in (("+49 170 1234567", "0170 1234567"), ("+15550101", "15550101"), ("0049170-1234567", "+491701234567"),
+                     ("+372 5123456", "5123456"), ("112", "112")):
+            self.assertTrue(same_number(a, b), (a, b))
+            self.assertTrue(same_number(b, a), (b, a))
+        for a, b in (("+385 91 1234567", "+385 98 1234567"), ("112", "+385911234112"), ("", ""), ("", "112"),
+                     ("INFO", "BANK"), ("0911234567", "0981234567")):
+            self.assertFalse(same_number(a, b), (a, b))
 
     def test_unique_path(self):
         d = Path(tempfile.mkdtemp(dir=self.tmp))

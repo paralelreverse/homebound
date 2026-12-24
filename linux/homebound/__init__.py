@@ -2,7 +2,7 @@
 
 APP_ID = "io.github.homebound.Homebound"
 APP_NAME = "Proto-link"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 PROTOCOL_VERSION = 1
 
 # Shown before first use and accepted by the user. Keep in step with the phone app's AlphaNotice.kt.

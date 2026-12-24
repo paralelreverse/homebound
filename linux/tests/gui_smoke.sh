@@ -76,7 +76,12 @@ shot 5c-sent; [ "$(grep -c '"text": "On my way"' "$OUT/asked.txt")" = 2 ] || fai
 click 370 322 2; asked '"thread": 4'; shot 5d-group
 n=$(grep -c '"sms.send"' "$OUT/asked.txt"); xdotool type --delay 40 "to all"; xdotool key Return; sleep 2
 [ "$(grep -c '"sms.send"' "$OUT/asked.txt")" = "$n" ] || fail "a text was sent from a group"
-click 893 760 2; shot 5e-group-members
+click 893 760 2; shot 5e-group-members; xdotool key Escape; sleep 1
+# a text that was typed stays with its conversation: it must not go to the next person
+click 330 215 2; xdotool type --delay 40 "only for Ana"
+click 330 268 2; asked '"thread": 2'; xdotool key Return; sleep 2; shot 5f-other-person
+grep -q "only for Ana" "$OUT/asked.txt" && fail "a text typed for one person was sent to another"
+click 330 215 2; shot 5g-draft-kept; xdotool key Return; asked '"number": "+15550101", "text": "only for Ana"'
 page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones
