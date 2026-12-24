@@ -1,14 +1,16 @@
-"""Main window: Phones, Storage, Videos and Activity pages."""
+"""Main window with its sidebar, and the backup pages: Phones, Storage, Videos and Activity."""
 
 from __future__ import annotations
 
 import io
 import threading
 import time
+from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .. import ALPHA_SHORT, APP_NAME, CATEGORIES
+from ..link import LinkError
 from ..storage import StorageError
 from . import background
 
@@ -102,55 +104,282 @@ class Section:
         return True
 
 
+class Attention:
+    """The group at the top of a page that lists what stops backups.  Hidden while all is well."""
+
+    def __init__(self, page: Adw.PreferencesPage, core, name: str):
+        self.core, self.name = core, name
+        self.group = Adw.PreferencesGroup(title="Needs attention", visible=False)
+        page.add(self.group)
+        self.section = Section(self.group)
+
+    def refresh(self):
+        alerts = [(a["title"], a["text"]) for a in self.core.alerts.current() if a["page"] == self.name]
+
+        def make():
+            rows = [action_row(title, text, "dialog-warning-symbolic") for title, text in alerts]
+            for r in rows:
+                r.set_title_lines(3)
+                r.set_subtitle_lines(6)
+            return rows
+        self.section.rebuild(alerts, make)
+        self.group.set_visible(bool(alerts))
+
+
 # ===================================================================== window
+
+CSS = """
+.bubble { padding: 8px 12px; border-radius: 14px; }
+.bubble.sent { background: var(--accent-bg-color); color: var(--accent-fg-color); }
+"""
+
+# (id, title, icon); None starts the next group
+PAGES = (
+    ("overview", "Overview", "user-home-symbolic"),
+    ("messages", "Messages", "mail-unread-symbolic"),
+    ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
+    ("files", "Files", "folder-symbolic"),
+    None,
+    ("phones", "Phones", "phone-symbolic"),
+    ("storage", "Storage", "drive-harddisk-symbolic"),
+    ("videos", "Videos", "video-x-generic-symbolic"),
+    ("activity", "Activity", "document-open-recent-symbolic"))
+
 
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title=APP_NAME, default_width=880, default_height=740)
+        from .link_pages import FilesPage, MessagesPage, NotificationsPage, OverviewPage
+        super().__init__(application=app, title=APP_NAME, default_width=940, default_height=740,
+                         width_request=360, height_request=300)
         self.app = app
         self.core = app.core
+        self.device_id: str | None = None    # the phone the first four pages are about
+        self.devices: list[dict] = []
+        css = Gtk.CssProvider()
+        css.load_from_string(CSS)
+        Gtk.StyleContext.add_provider_for_display(self.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.toasts = Adw.ToastOverlay()
-        stack = Adw.ViewStack()
-        self.pages = [PhonesPage(self), StoragePage(self), VideosPage(self), ActivityPage(self)]
-        for page, (name, title, icon) in zip(self.pages, (
-                ("phones", "Phones", "phone-symbolic"),
-                ("storage", "Storage", "drive-harddisk-symbolic"),
-                ("videos", "Videos", "video-x-generic-symbolic"),
-                ("activity", "Activity", "document-open-recent-symbolic"))):
-            stack.add_titled_with_icon(page, name, title, icon)
-        header = Adw.HeaderBar()
-        header.set_title_widget(Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+        self.stack = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self.pages = {}
+        for name, cls in (("overview", OverviewPage), ("messages", MessagesPage), ("notifications", NotificationsPage),
+                          ("files", FilesPage), ("phones", PhonesPage), ("storage", StoragePage), ("videos", VideosPage),
+                          ("activity", ActivityPage)):
+            self.pages[name] = cls(self)
+            self.stack.add_named(self.pages[name], name)
+        self.link_pages = [self.pages[n] for n in ("overview", "messages", "notifications", "files")]
+
+        # ---- sidebar
+        self.phone_choice = Gtk.DropDown(margin_start=12, margin_end=12, margin_top=6, margin_bottom=6, visible=False,
+                                         tooltip_text="Which phone")
+        self.phone_choice.connect("notify::selected", self._on_phone_chosen)
+        self.nav = Gtk.ListBox(css_classes=["navigation-sidebar"])
+        self.nav_rows = {}
+        heading = {"overview": "Phone", "phones": "Backup"}
+        for entry in PAGES:
+            if entry is None:
+                continue
+            name, title, icon = entry
+            box = Gtk.Box(spacing=12, margin_top=4, margin_bottom=4)
+            box.append(Gtk.Image.new_from_icon_name(icon))
+            box.append(Gtk.Label(label=title, xalign=0))
+            row = Gtk.ListBoxRow(child=box)
+            row.page, row.heading = name, heading.get(name)
+            self.nav_rows[name] = row
+            self.nav.append(row)
+
+        def header(row, _before):
+            row.set_header(Gtk.Label(label=row.heading, xalign=0, margin_top=12, margin_bottom=4, margin_start=12,
+                                     css_classes=["caption-heading", "dim-label"]) if row.heading else None)
+        self.nav.set_header_func(header)
+        self.nav.connect("row-selected", self._on_page)
+        # In a narrow window the page only slides in when an entry is clicked.
+        self.nav.connect("row-activated", lambda *_: self.split.set_show_content(True))
         menu = Gio.Menu()
         menu.append("Pair a Phone", "app.pair")
-        menu.append("About Homebound", "app.about")
+        menu.append(f"About {APP_NAME}", "app.about")
         menu.append("Quit and Stop Receiving Backups", "app.quit")
-        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True,
-                                       tooltip_text="Main menu"))
+        side_bar = Adw.HeaderBar(title_widget=Adw.WindowTitle(title=APP_NAME))
+        side_bar.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True,
+                                         tooltip_text="Main menu"))
+        side = Adw.ToolbarView()
+        side.add_top_bar(side_bar)
+        side.add_top_bar(self.phone_choice)
+        side.set_content(Gtk.ScrolledWindow(child=self.nav, hscrollbar_policy=Gtk.PolicyType.NEVER))
+
+        # ---- page
         view = Adw.ToolbarView()
-        view.add_top_bar(header)
+        view.add_top_bar(Adw.HeaderBar())
         view.add_top_bar(Adw.Banner(title=ALPHA_SHORT, revealed=True))
-        view.set_content(stack)
-        self.toasts.set_child(view)
-        self.set_content(self.toasts)
+        self.alert_banner = Adw.Banner(use_markup=False, button_label="Show")
+        self.alert_banner.connect("button-clicked", lambda *_: self._show_alert())
+        view.add_top_bar(self.alert_banner)
+        self.toasts.set_child(self.stack)
+        view.set_content(self.toasts)
+        self.content = Adw.NavigationPage(child=view, title=APP_NAME)
+        self.split = Adw.NavigationSplitView(sidebar=Adw.NavigationPage(child=side, title=APP_NAME), content=self.content,
+                                             min_sidebar_width=190, max_sidebar_width=230)
+        self.set_content(self.split)
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 620sp"))
+        narrow.add_setter(self.split, "collapsed", True)
+        narrow.add_setter(self.pages["messages"].split, "collapsed", True)
+        self.add_breakpoint(narrow)
+
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("drop", self._on_drop)
+        self.stack.add_controller(drop)
         self.connect("close-request", self._on_close)
         self._timer = GLib.timeout_add_seconds(2, self.refresh)
         self.refresh()
-        if not self.core.config.get("locations"):
-            stack.set_visible_child_name("storage")
+        self.show_page("overview" if self.core.config.get("locations") else "storage")
+
+    # ------------------------------------------------------------ navigation
+    def show_page(self, name: str) -> None:
+        self.nav.select_row(self.nav_rows[name])
+        self.split.set_show_content(True)
+
+    def _on_page(self, _list, row):
+        if row:
+            self.stack.set_visible_child_name(row.page)
+            self.content.set_title(next(e[1] for e in PAGES if e and e[0] == row.page))
+            GLib.idle_add(lambda: self.pages[row.page].refresh() and False)
+
+    def _refresh_phones(self):
+        devices = [{"id": d["id"], "name": d["name"]} for d in self.core.db.query("SELECT id, name FROM devices ORDER BY paired_at")]
+        if devices != self.devices:
+            self.devices = devices
+            ids = [d["id"] for d in devices]
+            connected = [i for i in self.core.link.connected() if i in ids]
+            keep = self.device_id if self.device_id in ids else (connected or ids or [None])[0]
+            self.phone_choice.set_model(Gtk.StringList.new([d["name"] for d in devices]))
+            self.phone_choice.set_visible(len(devices) > 1)
+            self.device_id = keep
+            if keep:
+                self.phone_choice.set_selected(ids.index(keep))
+
+    def _on_phone_chosen(self, choice, _pspec):
+        i = choice.get_selected()
+        if i < len(self.devices) and self.devices[i]["id"] != self.device_id:
+            self.device_id = self.devices[i]["id"]
+            for p in self.link_pages:
+                p.refresh()
+
+    def device_name(self) -> str:
+        return next((d["name"] for d in self.devices if d["id"] == self.device_id), "The phone")
+
+    def _refresh_alerts(self):
+        alerts = self.core.alerts.current()
+        if alerts:
+            more = f" (and {len(alerts) - 1} more)" if len(alerts) > 1 else ""
+            self.alert_banner.set_title(alerts[0]["title"] + more)
+        self.alert_banner.set_revealed(bool(alerts))
+
+    def _show_alert(self):
+        alerts = self.core.alerts.current()
+        if alerts:
+            self.show_page(alerts[0]["page"])
 
     def refresh(self) -> bool:
-        for p in self.pages:
+        try:
+            self._refresh_phones()
+            self._refresh_alerts()
+        except Exception as e:  # noqa: BLE001
+            print("refresh failed:", e)
+        for p in self.pages.values():
             try:
                 p.refresh()
             except Exception as e:  # noqa: BLE001 - never let a refresh kill the timer
                 print("refresh failed:", e)
         return True
 
-    def toast(self, text: str) -> None:
-        self.toasts.add_toast(Adw.Toast(use_markup=False, title=text, timeout=4))
+    def toast(self, text: str, button: str = "", action=None) -> None:
+        t = Adw.Toast(use_markup=False, title=text, timeout=4)
+        if action:
+            t.set_button_label(button)
+            t.connect("button-clicked", lambda *_: action())
+        self.toasts.add_toast(t)
 
     def on_event(self, level: str, message: str) -> None:
-        self.pages[3].add_event(time.time(), level, message, None)
+        self.pages["activity"].add_event(time.time(), level, message, None)
+
+    # ------------------------------------------------------------ phone link
+    def on_link(self, kind: str, device_id: str, data: dict) -> None:
+        if kind == "connected" and device_id != self.device_id and self.device_id not in self.core.link.connected():
+            ids = [d["id"] for d in self.devices]
+            if device_id in ids:
+                self.phone_choice.set_selected(ids.index(device_id))
+        if device_id != self.device_id:
+            return
+        if kind == "sms.changed":
+            self.pages["messages"].changed()
+        for p in self.link_pages:
+            p.refresh()
+
+    def ask(self, type_: str, on_answer=None, on_done=None, **fields) -> None:
+        """Asks the phone in the background.  on_answer(reply) after success, on_done(error or None) always."""
+        device = self.device_id
+
+        def finish(reply, error):
+            if error:
+                self.toast(error)
+            elif on_answer:
+                on_answer(reply)
+            if on_done:
+                on_done(error)
+            return False
+
+        def work():
+            try:
+                reply = self.core.link.request(device, type_, **fields)
+                GLib.idle_add(finish, reply, None)
+            except LinkError as e:
+                GLib.idle_add(finish, None, str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def send_files(self, paths, folder: str = "") -> None:
+        sent = 0
+        for p in paths:
+            try:
+                self.core.link.offer_file(self.device_id, p, folder)
+                sent += 1
+            except (LinkError, OSError) as e:
+                self.toast(str(e))
+        if sent:
+            self.toast(f"Sending {sent} files…" if sent > 1 else f"Sending {paths[0].name}…")
+
+    def choose_files(self, folder: str = "") -> None:
+        from .link_pages import file_names
+
+        def chosen(dialog, result):
+            try:
+                files = dialog.open_multiple_finish(result)
+            except GLib.Error:
+                return
+            self.send_files(file_names(files), folder)
+        Gtk.FileDialog(title="Send Files to the Phone", modal=True).open_multiple(self, None, chosen)
+
+    def _on_drop(self, _target, value, _x, _y):
+        if not self.device_id or self.device_id not in self.core.link.connected():
+            self.toast(f"{self.device_name()} is not connected")
+            return False
+        self.send_files([Path(f.get_path()) for f in value.get_files() if f.get_path()])
+        return True
+
+    def send_clipboard(self) -> None:
+        def got(clipboard, result):
+            try:
+                text = clipboard.read_text_finish(result)
+            except GLib.Error:
+                text = None
+            if text:
+                self.ask("clipboard", lambda _r: self.toast("Clipboard sent to the phone"), text=text)
+            else:
+                self.toast("There is no text on the clipboard")
+        self.get_clipboard().read_text_async(None, got)
+
+    def received(self, t: dict) -> None:
+        from .link_pages import open_file
+        if t.get("path"):
+            self.toast(f"Saved {Path(t['path']).name}", "Open", lambda: open_file(self, t["path"]))
 
     def open_pairing(self) -> None:
         if not self.core.config.get("locations"):
@@ -182,7 +411,7 @@ class PairingDialog(Adw.Dialog):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
                       margin_top=12, margin_bottom=24, margin_start=24, margin_end=24)
         steps = Gtk.Label(wrap=True, xalign=0, label=(
-            "1. Install Homebound on your Android phone\n"
+            "1. Install Proto-link on your Android phone\n"
             "2. Connect the phone to the same Wi-Fi network as this PC\n"
             "3. Open the app and tap “Scan QR code”"))
         box.append(steps)
@@ -267,11 +496,12 @@ class PhonesPage(Adw.PreferencesPage):
     def __init__(self, win: MainWindow):
         super().__init__()
         self.win, self.core = win, win.core
+        self.attention = Attention(self, self.core, "phones")
         self.group = Adw.PreferencesGroup(
             title="Paired phones",
             description="Phones back up automatically whenever they join the same Wi-Fi network as this PC. "
                         "Only new and changed files are sent, over an encrypted connection.")
-        pair = Gtk.Button(label="Pair Phone", css_classes=["suggested-action"])
+        pair = Gtk.Button(label="Pair Phone", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
         pair.connect("clicked", lambda *_: win.open_pairing())
         self.group.set_header_suffix(pair)
         self.add(self.group)
@@ -286,6 +516,13 @@ class PhonesPage(Adw.PreferencesPage):
         self.bg_row.set_active(bool(self.core.config.get("run_in_background", True)))
         self.bg_row.connect("notify::active", self._on_background)
         pc.add(self.bg_row)
+        warn = Adw.SpinRow.new_with_range(0, 90, 1)
+        warn.set_title("Warn after days without a backup")
+        warn.set_subtitle("Also when the mirror drive isn't connected that long. 0 = never")
+        warn.set_value(self.core.alerts.days())
+        warn.connect("notify::value", lambda r, _p: self.core.config.update(
+            lambda d: d.__setitem__("warn_after_days", int(r.get_value()))))
+        pc.add(warn)
         pc.add(action_row("Firewall", f"If phones can't find this PC, allow TCP port {self.core.config.get('port')} "
                                       f"and UDP port {self.core.config.get('discovery_port')} "
                                       "(e.g. “sudo ufw allow 47800/tcp && sudo ufw allow 47801/udp”).",
@@ -298,6 +535,7 @@ class PhonesPage(Adw.PreferencesPage):
         background.set_autostart(enabled)
 
     def refresh(self):
+        self.attention.refresh()
         devices = self.core.list_devices()
 
         def make():
@@ -368,11 +606,12 @@ class StoragePage(Adw.PreferencesPage):
         self.win, self.core = win, win.core
         self._updating = False
         self._ids: list[str] = []
+        self.attention = Attention(self, self.core, "storage")
         self.loc_group = Adw.PreferencesGroup(
             title="Backup drives",
             description="Folders on your hard drives where backups are stored. Add as many as you like: "
                         "when a drive is full or unplugged, the next one is used.")
-        add = Gtk.Button(label="Add Drive or Folder")
+        add = Gtk.Button(label="Add Drive or Folder", valign=Gtk.Align.CENTER)
         add.connect("clicked", self._add)
         self.loc_group.set_header_suffix(add)
         self.add(self.loc_group)
@@ -397,7 +636,7 @@ class StoragePage(Adw.PreferencesPage):
         safety.add(self.mirror_row)
         self.free_row = Adw.SpinRow.new_with_range(0, 5000, 1)
         self.free_row.set_title("Keep free on each drive (GB)")
-        self.free_row.set_subtitle("Homebound never fills a drive beyond this")
+        self.free_row.set_subtitle("Proto-link never fills a drive beyond this")
         self.free_row.set_value(float(self.core.config.get("min_free_gb", 5)))
         self.free_row.connect("notify::value", self._on_free)
         safety.add(self.free_row)
@@ -408,10 +647,20 @@ class StoragePage(Adw.PreferencesPage):
         self.versions_row.connect("notify::active", lambda r, _p: self.core.config.update(
             lambda d: d.__setitem__("keep_versions", r.get_active())))
         safety.add(self.versions_row)
+        self.check_row = action_row("Backup check", "", "security-high-symbolic")
+        self.check_row.set_subtitle_lines(3)
+        self.check_btn = Gtk.Button(label="Check Now", valign=Gtk.Align.CENTER,
+                                    tooltip_text="Read every backed-up file and compare its checksum")
+        self.check_btn.connect("clicked", lambda *_: (self.core.checker.check_now(), self.refresh()))
+        self.check_row.add_suffix(self.check_btn)
+        safety.add(self.check_row)
         self.add(safety)
 
     # -------------------------------------------------------------- refresh
     def refresh(self):
+        self.attention.refresh()
+        self.check_row.set_subtitle(self.core.checker.summary())
+        self.check_btn.set_sensitive(not self.core.checker.status()["forced"])
         statuses = self.core.storage.all_status()
         sig = tuple((s["id"], s["label"], s["path"]) for s in statuses)
 
@@ -561,7 +810,7 @@ class VideosPage(Adw.PreferencesPage):
         self.add(g)
 
         self.queue = Adw.PreferencesGroup(title="Queue")
-        retry = Gtk.Button(label="Retry Failed")
+        retry = Gtk.Button(label="Retry Failed", valign=Gtk.Align.CENTER)
         retry.connect("clicked", lambda *_: self.core.transcoder.retry_failed())
         self.queue.set_header_suffix(retry)
         self.add(self.queue)

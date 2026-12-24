@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.github.homebound.data.Settings
+import io.github.homebound.link.Link
 import io.github.homebound.ui.AlphaNotice
 import io.github.homebound.ui.HomeboundTheme
 import io.github.homebound.ui.MainScreen
@@ -44,6 +45,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Link.check(this)
+        Link.changed(this) // a permission may have been granted in the system settings
         resumeTick.intValue++
     }
 
