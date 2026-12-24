@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import secrets
 import threading
+import time
 from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
@@ -248,7 +249,7 @@ class MessagesPage(LinkPage):
         self.current: dict | None = None     # {"id": thread or None, "number", "name"}
         self.oldest = None
         self.contacts: list[dict] | None = None
-        self.sending: tuple | None = None    # (number, text, key) of a text the phone hasn't confirmed to have
+        self.sending: tuple | None = None    # (number, text, key, time) of a text the phone hasn't confirmed to have
 
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.list.connect("row-activated", lambda _l, row: self.open(row.thread))
@@ -374,17 +375,17 @@ class MessagesPage(LinkPage):
         text.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         box.append(text)
         # Phones before 1.3 only know "failed".
-        state, time = m.get("state") or ("failed" if m.get("failed") else ""), when(m["date"] / 1000)
+        state, date = m.get("state") or ("failed" if m.get("failed") else ""), when(m["date"] / 1000)
         if state not in ("failed", "unconfirmed"):
             before = {"sending": "Sending… · ", "sent": "Sent · "}.get(state, "") if m["sent"] else ""
-            box.append(label(before + time, "caption", "dim-label", halign=side))
+            box.append(label(before + date, "caption", "dim-label", halign=side))
             return box
         why = m.get("error") or "Check it on the phone."
-        box.append(label(f"{'Not sent' if state == 'failed' else 'Not confirmed'} · {time}\n{why}", "caption",
+        box.append(label(f"{'Not sent' if state == 'failed' else 'Not confirmed'} · {date}\n{why}", "caption",
                          "error" if state == "failed" else "warning", wrap=True, max_width_chars=46, xalign=1, halign=side))
         if not m.get("mms") and self.current and self.current["number"]:
             again = Gtk.Button(label="Try Again", halign=side, css_classes=["flat", "caption"])
-            again.connect("clicked", lambda b: (b.set_sensitive(False), self._send_text(m["text"])))
+            again.connect("clicked", lambda b: (b.set_sensitive(False), self._send_text(m["text"], lambda _e: b.set_sensitive(True))))
             box.append(again)
         return box
 
@@ -405,8 +406,9 @@ class MessagesPage(LinkPage):
         """The phone answers at once that it has the text.  Whether it was sent shows in the conversation."""
         talk = self.current
         # When that answer got lost, sending the same text again must not make the phone send it twice.
-        if not self.sending or self.sending[:2] != (talk["number"], text):
-            self.sending = (talk["number"], text, secrets.token_hex(8))
+        # Much later, the same words are a new text.
+        if not self.sending or self.sending[:2] != (talk["number"], text) or time.monotonic() - self.sending[3] > 600:
+            self.sending = (talk["number"], text, secrets.token_hex(8), time.monotonic())
 
         def on(r):
             self.sending = None
