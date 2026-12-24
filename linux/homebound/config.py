@@ -71,6 +71,11 @@ DEFAULTS: dict = {
         # keep the phone-sized copy after the phone took it, so a new phone can be restored with it
         "keep_small_copies": True,
     },
+    # phone link (desktop app only): pop-ups for the phone's notifications, except from these apps
+    "link": {
+        "notifications": True,
+        "muted_apps": [],
+    },
     # browser admin page for servers without a desktop (TrueNAS, home servers)
     "web_admin": {
         "enabled": False,

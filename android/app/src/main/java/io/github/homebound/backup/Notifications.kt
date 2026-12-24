@@ -22,6 +22,10 @@ class Notifications(private val ctx: Context) {
         const val CHANNEL_RESULTS = "results"
         const val ID_PROGRESS = 1
         const val ID_RESULT = 2
+        const val CHANNEL_LINK = "link"
+        const val CHANNEL_RING = "ring"
+        const val ID_LINK = 3
+        const val ID_RING = 4
 
         fun createChannels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -29,6 +33,10 @@ class Notifications(private val ctx: Context) {
                 NotificationManager.IMPORTANCE_LOW))
             nm.createNotificationChannel(NotificationChannel(CHANNEL_RESULTS, ctx.getString(R.string.channel_results),
                 NotificationManager.IMPORTANCE_DEFAULT))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_LINK, ctx.getString(R.string.channel_link),
+                NotificationManager.IMPORTANCE_MIN))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_RING, ctx.getString(R.string.channel_ring),
+                NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) })
         }
     }
 

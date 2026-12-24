@@ -18,6 +18,7 @@ from . import APP_NAME, CATEGORIES, PROTOCOL_VERSION, SNAPSHOT_CATEGORIES, VERSI
 from .certgen import ensure_certificate
 from .config import ConfigStore, Paths
 from .db import Database, EventLog
+from .link import LinkManager
 from .storage import Mirror, Storage, StorageError, device_relative_path, phone_path_parts, safe_component
 from .transcode import Transcoder, sha256_file
 
@@ -72,6 +73,7 @@ class HomeboundCore:
         self.cert_path, self.key_path, self.fingerprint = ensure_certificate(self.paths.tls_dir)
         self.transcoder = Transcoder(self)
         self.mirror = Mirror(self)
+        self.link = LinkManager(self)
         self.server_state = {"running": False, "error": "", "port": None}
         self._servers: list = []
         self._threads: list[threading.Thread] = []
@@ -127,6 +129,7 @@ class HomeboundCore:
 
     def stop(self) -> None:
         self._stop.set()
+        self.link.stop()
         for srv in self._servers:
             srv.shutdown()
             srv.server_close()
@@ -164,7 +167,8 @@ class HomeboundCore:
 
     def hello(self) -> dict:
         return {"app": APP_NAME, "version": VERSION, "protocol": PROTOCOL_VERSION,
-                "server_id": self.config.get("server_id"), "name": self.config.get("server_name")}
+                "server_id": self.config.get("server_id"), "name": self.config.get("server_name"),
+                "link": self.link.enabled}
 
     # ================================================================== pairing
     def create_pairing(self, restore: bool = False) -> dict:
@@ -253,6 +257,7 @@ class HomeboundCore:
         for table in ("files", "versions", "uploads", "transcodes"):
             self.db.execute(f"DELETE FROM {table} WHERE device_id=?", (device_id,))
         self.db.execute("DELETE FROM devices WHERE id=?", (device_id,))
+        self.link.drop(device_id)
         if name:
             self.events.log(f"Unpaired '{name['name']}' (its backup files were kept)")
 

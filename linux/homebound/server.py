@@ -5,15 +5,18 @@ from __future__ import annotations
 import json
 import logging
 import re
+import select
 import socket
 import ssl
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from . import APP_NAME
 from .certgen import server_ssl_context
 from .core import ApiError
+from .link import LinkError
 
 log = logging.getLogger("homebound.server")
 
@@ -21,6 +24,7 @@ MAX_JSON = 32 << 20
 _SHA = r"(?P<sha>[0-9a-f]{64})"
 _UID = r"(?P<uid>[A-Za-z0-9_-]{8,40})"
 _DEV = r"(?P<source>[0-9a-f]{16})"
+_TID = r"(?P<tid>[A-Za-z0-9_-]{16})"
 
 # (method, regex, handler name, needs auth)
 ROUTES = [
@@ -42,6 +46,12 @@ ROUTES = [
     ("GET", r"/api/v1/restore/sources", "restore_sources", True),
     ("GET", rf"/api/v1/restore/{_DEV}/manifest", "restore_manifest", True),
     ("GET", rf"/api/v1/restore/{_DEV}/file", "restore_file", True),
+    ("GET", r"/api/v1/link/stream", "link_stream", True),
+    ("POST", r"/api/v1/link/events", "link_events", True),
+    ("POST", r"/api/v1/link/transfers", "link_announce", True),
+    ("PUT", rf"/api/v1/link/transfers/{_TID}", "link_receive", True),
+    ("GET", rf"/api/v1/link/transfers/{_TID}", "link_download", True),
+    ("POST", rf"/api/v1/link/transfers/{_TID}/result", "link_result", True),
 ]
 _COMPILED = [(m, re.compile(p + r"/?$"), h, a) for m, p, h, a in ROUTES]
 
@@ -85,6 +95,9 @@ class Handler(BaseHTTPRequestHandler):
         except ApiError as e:
             self._drain_or_close()
             self._json({"error": e.code, "message": e.message, **e.extra}, e.status)
+        except LinkError as e:
+            self._drain_or_close()
+            self._json({"error": "link", "message": str(e)}, 409)
         except ConnectionError:
             self.close_connection = True
         except Exception as e:  # noqa: BLE001
@@ -261,6 +274,64 @@ class Handler(BaseHTTPRequestHandler):
         if not q.get("path"):
             raise ApiError(400, "bad_request", "path is required")
         self._send_file(self.core.restore_file(dev, source, q["path"], q.get("small") == "1"))
+
+    # ---------------------------------------------------------- phone link
+    def _link(self):
+        if not self.core.link.enabled:
+            raise ApiError(503, "link_off", "The desktop app is not running on this PC.")
+        return self.core.link
+
+    def h_link_stream(self, dev):
+        """Stays open: one JSON message per line, chunked, until either side goes away."""
+        # The phone sends nothing more on this connection, so "something to read" means that it closed it.
+        messages = self._link().stream(dev, gone=lambda: bool(select.select([self.connection], [], [], 0)[0]))
+        self.close_connection = True
+        # Notice within a minute when the phone left without saying goodbye.
+        for name, value in (("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3), ("TCP_USER_TIMEOUT", 30000)):
+            if hasattr(socket, name):
+                self.connection.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            for msg in messages:
+                line = json.dumps(msg).encode() + b"\n"
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
+                self.wfile.flush()
+            self.wfile.write(b"0\r\n\r\n")
+        except OSError:  # the phone is gone
+            pass
+        finally:
+            messages.close()
+
+    def h_link_events(self, dev):
+        events = self._body().get("events")
+        self._link().handle(dev, events if isinstance(events, list) else [])
+        self._json({"ok": True})
+
+    def h_link_announce(self, dev):
+        b = self._body()
+        self._json({"id": self._link().announce(dev, b.get("name"), b.get("size"))["id"]})
+
+    def h_link_receive(self, dev, tid):
+        try:
+            length = int(self.headers["Content-Length"])
+        except (TypeError, ValueError, KeyError):
+            raise ApiError(400, "bad_request", "Content-Length is required") from None
+        self._link().receive(dev, tid, length, self._counted())
+        self._body_read = True
+        self._json({"ok": True})
+
+    def h_link_download(self, dev, tid):
+        self._send_file(Path(self._link().outgoing(dev, tid)["path"]))
+
+    def h_link_result(self, dev, tid):
+        self._link().file_result(dev, tid, str(self._body().get("error") or ""))
+        self._json({"ok": True})
 
 
 class HomeboundHTTPServer(ThreadingHTTPServer):
