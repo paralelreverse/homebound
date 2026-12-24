@@ -55,6 +55,13 @@ class BackupBrowser(Adw.Dialog):
         self.set_child(view)
         self.set_focus(self.search)
         self.show_folder()
+        # TEMPORARY PROBE
+        import sys
+        from gi.repository import Gdk
+        k = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        k.connect("key-pressed", lambda _c, v, *_: (print("PROBE key", Gdk.keyval_name(v), "focus", win.get_focus(), "active", win.is_active(),
+                                                          file=sys.stderr, flush=True), False)[1])
+        win.add_controller(k)
 
     def toast(self, text: str, button: str = "", action=None) -> None:
         """In this dialog: the window's own messages would be behind it."""
@@ -65,6 +72,7 @@ class BackupBrowser(Adw.Dialog):
         self.toasts.add_toast(t)
 
     def _escape(self, *_):
+        print("PROBE escape", repr(self.search.get_text()), flush=True)
         if self.search.get_text():
             self.search.set_text("")
             self.search.grab_focus()
