@@ -209,8 +209,8 @@ class RestoreEngine(
         for (e in files) {
             checkCancelled()
             val small = useSmall(e)
-            val wantSha = if (small) e.smallSha!! else e.sha256
-            val wantSize = downloadSize(e)
+            var wantSha = if (small) e.smallSha!! else e.sha256
+            var wantSize = downloadSize(e)
             val t = target(e.path)
             if (t == null) { failed++; filesDone++; continue }
             var (phonePath, dest) = t
@@ -234,11 +234,26 @@ class RestoreEngine(
                 }
                 val dir = dest.parentFile!!
                 dir.mkdirs()
-                if (dir.usableSpace < wantSize + 256L * 1024 * 1024) {
-                    throw IOException("This phone is out of storage space")
-                }
+                needSpace(dir, wantSize)
                 val tmp = File(dir, ".${dest.name}.homebound-part")
-                if (!fetch(api, e.path, small, tmp, wantSize, wantSha) { report("Restoring files", dest.name) }) {
+                val onProgress = { report("Restoring files", e.path.substringAfterLast('/')) }
+                val before = bytesDone
+                var ok = try {
+                    fetch(api, e.path, small, tmp, wantSize, wantSha, onProgress)
+                } catch (ex: ApiException) {
+                    if (!small || ex.status == 401 || ex.status == 403) throw ex
+                    false
+                }
+                if (!ok && small) { // the PC's small copy is lost or damaged, but it may still have the original
+                    tmp.delete()
+                    bytesDone = before
+                    bytesTotal += e.size - wantSize
+                    wantSha = e.sha256
+                    wantSize = e.size
+                    needSpace(dir, wantSize)
+                    ok = fetch(api, e.path, false, tmp, wantSize, wantSha, onProgress)
+                }
+                if (!ok) {
                     fail(dest.name, "it arrived damaged, twice")
                 } else {
                     if (!tmp.renameTo(dest)) throw IOException("cannot write ${dest.path}")
@@ -264,6 +279,10 @@ class RestoreEngine(
         }
         flushScan()
         report("Restoring files", "", force = true)
+    }
+
+    private fun needSpace(dir: File, size: Long) {
+        if (dir.usableSpace < size + 256L * 1024 * 1024) throw IOException("This phone is out of storage space")
     }
 
     private fun uniqueName(f: File): File {

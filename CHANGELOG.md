@@ -10,6 +10,7 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 - The PC now sends another copy (mirror drive first, then any other drive) when the main one can't be used. The phone
   checks every file; when one is wrong it asks again, and the PC reads its copies completely and repairs the bad one.
 - A drive that fails in the middle of a file no longer stops the restore at the same spot again and again.
+- When the PC's small copy of a video is lost or damaged, the phone takes the 4K original instead.
 - One lost list (messages, calls, contacts, calendar, apps) no longer stops the whole restore, and the phone's activity
   log says why a file couldn't be restored.
 
