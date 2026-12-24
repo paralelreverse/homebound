@@ -233,6 +233,13 @@ class ServerApi(
 
     fun linkEvents(events: JSONArray) = post("/link/events", JSONObject().put("events", events))
 
+    /** Like [linkEvents], but fails within seconds when the PC is asleep or gone. */
+    fun linkTell(events: JSONArray) {
+        val body = JSONObject().put("events", events).toString().toRequestBody(json)
+        client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+            .newCall(request("/link/events").post(body).build()).execute().use { it.json() }
+    }
+
     /** Announces a file this phone wants to send; returns the id for [linkUpload]. */
     fun linkAnnounce(name: String, size: Long): String =
         post("/link/transfers", JSONObject().put("name", name).put("size", size)).getString("id")

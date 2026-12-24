@@ -91,7 +91,7 @@ object Outgoing {
         return message.thread
     }
 
-    /** The network's answer for one part of a text. */
+    /** The network's answer for one part of a text. Blocking: tells the PC, or the user here if that fails. */
     fun result(ctx: Context, key: String, part: Int, code: Int) {
         val now = synchronized(this) {
             val list = load(ctx)
@@ -108,13 +108,14 @@ object Outgoing {
         }
         if (now.state == SENDING) return
         val name = Texts.name(ctx, now.number)
-        if (Link.isConnected) {
-            Link.send(Link.event("sms.status").put("state", now.state).put("number", now.number).put("name", name)
-                .put("text", now.text.take(200)).put("error", now.error))
-            Link.send(Link.event("sms.changed"))
-        } else if (now.state == FAILED) {
-            Notifications(ctx).result("Your text to ${name.ifEmpty { now.number }} was not sent", now.error)
-        }
+        // Not through Link.send: a PC that just fell asleep still looks connected, and the news would be lost.
+        val told = Link.api?.let { api ->
+            val status = Link.event("sms.status").put("state", now.state).put("number", now.number).put("name", name)
+                .put("text", now.text.take(200)).put("error", now.error)
+            runCatching { api.linkTell(JSONArray().put(status).put(Link.event("sms.changed"))) }.isSuccess
+        } ?: false
+        if (!told && now.state == FAILED)
+            Notifications(ctx).result("Your text to ${name.ifEmpty { now.number }} was not sent", now.error, Notifications.ID_TEXT)
     }
 
     private fun reason(code: Int) = when (code) {
@@ -133,6 +134,14 @@ class SmsSentReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val parts = intent.data?.schemeSpecificPart ?: return
         val part = parts.substringAfterLast('/').toIntOrNull() ?: return
-        Outgoing.result(context, parts.substringBeforeLast('/'), part, resultCode)
+        val code = resultCode
+        val pending = goAsync()
+        Thread {
+            try {
+                Outgoing.result(context.applicationContext, parts.substringBeforeLast('/'), part, code)
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 }

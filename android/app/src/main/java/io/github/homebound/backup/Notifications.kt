@@ -28,6 +28,7 @@ class Notifications(private val ctx: Context) {
         const val ID_RING = 4
         const val CHANNEL_WARNINGS = "warnings"
         const val ID_WARNING = 5
+        const val ID_TEXT = 6
 
         fun createChannels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -97,7 +98,7 @@ class Notifications(private val ctx: Context) {
     fun cancelWarning() = NotificationManagerCompat.from(ctx).cancel(ID_WARNING)
 
     @SuppressLint("MissingPermission")
-    fun result(title: String, text: String) {
+    fun result(title: String, text: String, id: Int = ID_RESULT) {
         if (!Permissions.hasNotifications(ctx)) return
         val n = NotificationCompat.Builder(ctx, CHANNEL_RESULTS)
             .setSmallIcon(R.drawable.ic_notification)
@@ -107,6 +108,6 @@ class Notifications(private val ctx: Context) {
             .setAutoCancel(true)
             .setContentIntent(openApp())
             .build()
-        NotificationManagerCompat.from(ctx).notify(ID_RESULT, n)
+        NotificationManagerCompat.from(ctx).notify(id, n)
     }
 }
