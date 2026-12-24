@@ -41,11 +41,13 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         })
         if (!outcome.reachedServer) {
             if (manual) ActivityLog.add(ctx, outcome.summary)
+            Warnings.check(ctx)
             return@withContext Result.success()
         }
         if (outcome.changed || outcome.error != null) {
             notifications.result(if (outcome.error == null) "Phone backed up" else "Backup incomplete", outcome.summary)
         }
+        Warnings.check(ctx)
         if (outcome.error != null && !isStopped) Result.retry() else Result.success()
     }
 
