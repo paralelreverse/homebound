@@ -40,6 +40,13 @@
     <!-- Run in the background when the phone joins Wi-Fi -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Phone link: stay connected to the PC while at home, and tell it who is calling -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Show headphones and watches connected to the phone on the PC -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -96,6 +103,41 @@
             </intent-filter>
         </receiver>
 
+        <!-- Phone link -->
+        <service
+            android:name=".link.LinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <service
+            android:name=".link.NotificationMirror"
+            android:exported="true"
+            android:label="@string/notification_access"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name=".link.ShareActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/send_to_pc"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".link.ClipboardActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Restore: installer results, and the contacts file handed to the Contacts app -->
         <receiver
             android:name=".restore.InstallResultReceiver"
@@ -111,7 +153,7 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Components Android requires of a default SMS app. Homebound is one only briefly, to restore messages. -->
+        <!-- Components Android requires of a default SMS app. Proto-link is one only briefly, to restore messages. -->
         <receiver
             android:name=".restore.SmsDeliverReceiver"
             android:exported="true"
