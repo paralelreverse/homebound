@@ -200,6 +200,8 @@ class AdminHandler(BaseHTTPRequestHandler):
             "mirror_location": cfg["mirror_location"],
             "mirror": core.mirror.status,
             "check": {**core.checker.status(), "summary": core.checker.summary()},
+            "alerts": core.alerts.current(),
+            "warn_after_days": cfg["warn_after_days"],
             "min_free_gb": cfg["min_free_gb"],
             "keep_versions": cfg["keep_versions"],
             "transcode": cfg["transcode"],
@@ -286,6 +288,8 @@ class AdminHandler(BaseHTTPRequestHandler):
                 d["server_name"] = str(b["server_name"]).strip()[:60]
             if "min_free_gb" in b:
                 d["min_free_gb"] = max(0.0, float(b["min_free_gb"]))
+            if "warn_after_days" in b:
+                d["warn_after_days"] = max(0, min(365, int(b["warn_after_days"])))
             if "keep_versions" in b:
                 d["keep_versions"] = bool(b["keep_versions"])
             tc = d["transcode"]
@@ -381,6 +385,7 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
 <header><div><h1>Proto-link</h1><div class="sub" id="srv"></div></div>
 <nav><button data-p="phones" class="on">Phones</button><button data-p="storage">Storage</button><button data-p="videos">Videos</button><button data-p="activity">Activity</button></nav></header>
 <main>
+<div class="card" id="alerts" hidden></div>
 <section id="phones" class="on">
  <div class="card"><h2>Pair a phone</h2><p class="d">Install Proto-link on the phone, join the same Wi-Fi as this server, then scan the code.</p>
   <label class="sw"><input type="checkbox" id="pairRestore"> This is a new phone that should restore another phone's backup</label>
@@ -394,6 +399,7 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
  <div class="card"><h2>Where each kind of data goes</h2><p class="d">"Automatic" uses the first location with room. If a location is offline or full, the next one is used.</p><div id="cats"></div></div>
  <div class="card"><h2>Safety</h2><div class="row"><div class="t"><b>Mirror</b><span>Keep a second copy of everything on another location</span></div><select id="mirror"></select></div>
   <div class="row"><div class="t"><b>Keep free on each drive (GB)</b></div><input type="number" id="minfree" min="0" style="width:90px"></div>
+  <div class="row"><div class="t"><b>Warn after days without a backup</b><span>Also when the mirror drive isn't connected that long. 0 = never</span></div><input type="number" id="warnDays" min="0" max="365" style="width:90px"></div>
   <div class="row"><div class="t"><b>Keep older versions</b><span>When a file changes on the phone, keep the previous version</span></div><input type="checkbox" id="keepv"></div>
   <div class="row"><div class="t"><b>Backup check</b><span id="check"></span></div><button class="g" id="checkNow">Check now</button></div></div>
 </section>
@@ -421,6 +427,7 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.query
 function opts(sel,list,cur,labels){sel.innerHTML=list.map((v,i)=>`<option value="${esc(v)}"${v==cur?" selected":""}>${esc(labels?labels[i]:v)}</option>`).join("")}
 function render(){const s=S;$("#alpha").hidden=s.alpha.accepted;$("#alphaT").textContent=s.alpha.title;$("#alphaBar").textContent=s.alpha.short;
  if(!$("#alphaB").children.length)$("#alphaB").innerHTML=s.alpha.text.map(t=>`<p>${esc(t)}</p>`).join("");
+ $("#alerts").hidden=!s.alerts.length;$("#alerts").innerHTML=`<h2>Needs attention</h2>`+s.alerts.map(a=>`<div class="row"><div class="t"><b class="${a.level=="error"?"bad":"warn"}">${esc(a.title)}</b><span>${esc(a.text)}</span></div></div>`).join("");
  $("#srv").textContent=`${s.server.name} · ${s.server.running?"listening on "+(s.server.addresses.join(", ")||"?")+" port "+s.server.port:(s.server.error||"not running")} · v${s.app.version}`;
  $("#devs").innerHTML=s.devices.length?s.devices.map(d=>{const a=d.active&&d.session;const sub=(a?`Backing up now… ${d.session.files} files (${human(d.session.bytes)})`:`Last backup: ${when(d.last_backup_finished)}${d.last_backup_status&&d.last_backup_status!="ok"?" ("+d.last_backup_status+")":""}`)+`\n${d.files.toLocaleString()} files · ${human(d.bytes)}`+(d.saved_on_phone?` · ${human(d.saved_on_phone)} freed on the phone`:"")+(d.model?`\n${d.model} · ${d.os||""} · seen ${when(d.last_seen)}`:"");
   return `<div class="row"><div class="t"><b>${esc(d.name)}</b><span>${esc(sub)}</span><label class="sw"><input type="checkbox" data-ra="${d.id}"${d.restore_access?" checked":""}> May restore other phones' backups</label></div><button class="x" data-rm="${d.id}" data-n="${esc(d.name)}">Unpair</button></div>`}).join(""):'<p class="d">No phones yet.</p>';
@@ -433,6 +440,7 @@ function render(){const s=S;$("#alpha").hidden=s.alpha.accepted;$("#alphaT").tex
  document.querySelectorAll("[data-cat]").forEach(sel=>{opts(sel,ids,s.category_locations[sel.dataset.cat]||"auto",names);sel.onchange=()=>api("assign",{category:sel.dataset.cat,location:sel.value}).then(load)});
  opts($("#mirror"),["",...s.locations.map(l=>l.id)],s.mirror_location||"",["Off",...s.locations.map(l=>l.label)]);
  if(document.activeElement!==$("#minfree"))$("#minfree").value=s.min_free_gb;$("#keepv").checked=s.keep_versions;
+ if(document.activeElement!==$("#warnDays"))$("#warnDays").value=s.warn_after_days;
  $("#check").textContent=s.check.summary;$("#check").className=s.check.bad?"warn":"";$("#checkNow").disabled=s.check.forced;
  const t=s.transcode;$("#tcOn").checked=t.enabled;$("#tcKeep").checked=t.keep_small_copies;opts($("#tcEnc"),s.choices.encoder,t.encoder,["Automatic","VA-API (Intel/AMD GPU)","NVENC (NVIDIA GPU)","CPU"]);
  opts($("#tcCodec"),s.choices.codec,t.codec,["HEVC (smaller)","H.264 (most compatible)"]);opts($("#tcQ"),s.choices.quality,t.quality,["High","Balanced","Small"]);$("#tcH").value=String(t.target_height);
@@ -446,6 +454,7 @@ async function browse(p){try{const j=await api("browse?path="+encodeURIComponent
 $("#addLoc").onclick=()=>api("locations",{path:$("#locPath").value,label:$("#locLabel").value}).then(()=>{$("#locLabel").value="";load()});
 $("#mirror").onchange=()=>api("mirror",{location:$("#mirror").value}).then(load);
 $("#minfree").onchange=()=>api("settings",{min_free_gb:+$("#minfree").value}).then(load);
+$("#warnDays").onchange=()=>api("settings",{warn_after_days:+$("#warnDays").value}).then(load);
 $("#checkNow").onclick=()=>api("check",{}).then(load);
 $("#keepv").onchange=()=>api("settings",{keep_versions:$("#keepv").checked}).then(load);
 const tc=()=>api("settings",{transcode:{enabled:$("#tcOn").checked,keep_small_copies:$("#tcKeep").checked,encoder:$("#tcEnc").value,codec:$("#tcCodec").value,quality:$("#tcQ").value,target_height:+$("#tcH").value}}).then(load);

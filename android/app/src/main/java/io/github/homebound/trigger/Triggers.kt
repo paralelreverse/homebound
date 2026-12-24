@@ -24,6 +24,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.github.homebound.backup.BackupWorker
+import io.github.homebound.backup.Warnings
 import io.github.homebound.data.Settings
 import io.github.homebound.link.Link
 import java.util.concurrent.TimeUnit
@@ -56,6 +57,7 @@ object Triggers {
     fun setup(ctx: Context) {
         val settings = Settings(ctx)
         Link.setup(ctx)
+        Warnings.setup(ctx)
         if (settings.wantsWifi) registerWifiCallback(ctx)
         if (!settings.isPaired || !settings.autoBackup) {
             cancelAutomatic(ctx)

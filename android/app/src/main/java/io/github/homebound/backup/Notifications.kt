@@ -26,12 +26,16 @@ class Notifications(private val ctx: Context) {
         const val CHANNEL_RING = "ring"
         const val ID_LINK = 3
         const val ID_RING = 4
+        const val CHANNEL_WARNINGS = "warnings"
+        const val ID_WARNING = 5
 
         fun createChannels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CHANNEL_PROGRESS, ctx.getString(R.string.channel_progress),
                 NotificationManager.IMPORTANCE_LOW))
             nm.createNotificationChannel(NotificationChannel(CHANNEL_RESULTS, ctx.getString(R.string.channel_results),
+                NotificationManager.IMPORTANCE_DEFAULT))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_WARNINGS, ctx.getString(R.string.channel_warnings),
                 NotificationManager.IMPORTANCE_DEFAULT))
             nm.createNotificationChannel(NotificationChannel(CHANNEL_LINK, ctx.getString(R.string.channel_link),
                 NotificationManager.IMPORTANCE_MIN))
@@ -71,6 +75,26 @@ class Notifications(private val ctx: Context) {
     fun update(p: Progress) {
         if (Permissions.hasNotifications(ctx)) NotificationManagerCompat.from(ctx).notify(ID_PROGRESS, progress(p))
     }
+
+    /** One notification for everything that is wrong now. */
+    @SuppressLint("MissingPermission")
+    fun warning(warnings: List<Warning>) {
+        if (!Permissions.hasNotifications(ctx)) return
+        val first = warnings.first()
+        val all = if (warnings.size == 1) first.text
+            else first.text + warnings.drop(1).joinToString("") { "\n\n${it.title}\n${it.text}" }
+        val n = NotificationCompat.Builder(ctx, CHANNEL_WARNINGS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(first.title)
+            .setContentText(first.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(all))
+            .setAutoCancel(true)
+            .setContentIntent(openApp())
+            .build()
+        NotificationManagerCompat.from(ctx).notify(ID_WARNING, n)
+    }
+
+    fun cancelWarning() = NotificationManagerCompat.from(ctx).cancel(ID_WARNING)
 
     @SuppressLint("MissingPermission")
     fun result(title: String, text: String) {

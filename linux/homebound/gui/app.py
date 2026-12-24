@@ -52,6 +52,7 @@ class HomeboundApp(Adw.Application):
         Adw.Application.do_startup(self)
         self.core = HomeboundCore()
         self.core.events.listeners.append(self._on_event_thread)
+        self.core.alerts.listeners.append(lambda alert, on: GLib.idle_add(self._on_alert, alert, on))
         self.core.link.listeners.append(lambda *a: GLib.idle_add(self._on_link, *a))
         self.core.link.enabled = bool(self.core.config.get("alpha_accepted"))
         downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
@@ -156,6 +157,17 @@ class HomeboundApp(Adw.Application):
             self.send_notification(None, n)  # clicking it activates (opens) the app
         return False
 
+    def _on_alert(self, alert, on):
+        """Something stops backups (on), or doesn't any more."""
+        if on:
+            n = Gio.Notification.new(alert["title"])
+            n.set_body(alert["text"])
+            n.set_priority(Gio.NotificationPriority.HIGH)
+            n.set_default_action_and_target("app.page", GLib.Variant("s", alert["page"]))
+            self.send_notification(f"alert:{alert['id']}", n)
+        else:
+            self.withdraw_notification(f"alert:{alert['id']}")
+        return False
 
     # ------------------------------------------------------------ phone link
     def _on_link(self, kind, device_id, data):

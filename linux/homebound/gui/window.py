@@ -104,6 +104,28 @@ class Section:
         return True
 
 
+class Attention:
+    """The group at the top of a page that lists what stops backups.  Hidden while all is well."""
+
+    def __init__(self, page: Adw.PreferencesPage, core, name: str):
+        self.core, self.name = core, name
+        self.group = Adw.PreferencesGroup(title="Needs attention", visible=False)
+        page.add(self.group)
+        self.section = Section(self.group)
+
+    def refresh(self):
+        alerts = [(a["title"], a["text"]) for a in self.core.alerts.current() if a["page"] == self.name]
+
+        def make():
+            rows = [action_row(title, text, "dialog-warning-symbolic") for title, text in alerts]
+            for r in rows:
+                r.set_title_lines(3)
+                r.set_subtitle_lines(6)
+            return rows
+        self.section.rebuild(alerts, make)
+        self.group.set_visible(bool(alerts))
+
+
 # ===================================================================== window
 
 CSS = """
@@ -188,6 +210,9 @@ class MainWindow(Adw.ApplicationWindow):
         view = Adw.ToolbarView()
         view.add_top_bar(Adw.HeaderBar())
         view.add_top_bar(Adw.Banner(title=ALPHA_SHORT, revealed=True))
+        self.alert_banner = Adw.Banner(use_markup=False, button_label="Show")
+        self.alert_banner.connect("button-clicked", lambda *_: self._show_alert())
+        view.add_top_bar(self.alert_banner)
         self.toasts.set_child(self.stack)
         view.set_content(self.toasts)
         self.content = Adw.NavigationPage(child=view, title=APP_NAME)
@@ -241,9 +266,22 @@ class MainWindow(Adw.ApplicationWindow):
     def device_name(self) -> str:
         return next((d["name"] for d in self.devices if d["id"] == self.device_id), "The phone")
 
+    def _refresh_alerts(self):
+        alerts = self.core.alerts.current()
+        if alerts:
+            more = f" (and {len(alerts) - 1} more)" if len(alerts) > 1 else ""
+            self.alert_banner.set_title(alerts[0]["title"] + more)
+        self.alert_banner.set_revealed(bool(alerts))
+
+    def _show_alert(self):
+        alerts = self.core.alerts.current()
+        if alerts:
+            self.show_page(alerts[0]["page"])
+
     def refresh(self) -> bool:
         try:
             self._refresh_phones()
+            self._refresh_alerts()
         except Exception as e:  # noqa: BLE001
             print("refresh failed:", e)
         for p in self.pages.values():
@@ -458,6 +496,7 @@ class PhonesPage(Adw.PreferencesPage):
     def __init__(self, win: MainWindow):
         super().__init__()
         self.win, self.core = win, win.core
+        self.attention = Attention(self, self.core, "phones")
         self.group = Adw.PreferencesGroup(
             title="Paired phones",
             description="Phones back up automatically whenever they join the same Wi-Fi network as this PC. "
@@ -477,6 +516,13 @@ class PhonesPage(Adw.PreferencesPage):
         self.bg_row.set_active(bool(self.core.config.get("run_in_background", True)))
         self.bg_row.connect("notify::active", self._on_background)
         pc.add(self.bg_row)
+        warn = Adw.SpinRow.new_with_range(0, 90, 1)
+        warn.set_title("Warn after days without a backup")
+        warn.set_subtitle("Also when the mirror drive isn't connected that long. 0 = never")
+        warn.set_value(self.core.alerts.days())
+        warn.connect("notify::value", lambda r, _p: self.core.config.update(
+            lambda d: d.__setitem__("warn_after_days", int(r.get_value()))))
+        pc.add(warn)
         pc.add(action_row("Firewall", f"If phones can't find this PC, allow TCP port {self.core.config.get('port')} "
                                       f"and UDP port {self.core.config.get('discovery_port')} "
                                       "(e.g. “sudo ufw allow 47800/tcp && sudo ufw allow 47801/udp”).",
@@ -489,6 +535,7 @@ class PhonesPage(Adw.PreferencesPage):
         background.set_autostart(enabled)
 
     def refresh(self):
+        self.attention.refresh()
         devices = self.core.list_devices()
 
         def make():
@@ -559,6 +606,7 @@ class StoragePage(Adw.PreferencesPage):
         self.win, self.core = win, win.core
         self._updating = False
         self._ids: list[str] = []
+        self.attention = Attention(self, self.core, "storage")
         self.loc_group = Adw.PreferencesGroup(
             title="Backup drives",
             description="Folders on your hard drives where backups are stored. Add as many as you like: "
@@ -610,6 +658,7 @@ class StoragePage(Adw.PreferencesPage):
 
     # -------------------------------------------------------------- refresh
     def refresh(self):
+        self.attention.refresh()
         self.check_row.set_subtitle(self.core.checker.summary())
         self.check_btn.set_sensitive(not self.core.checker.status()["forced"])
         statuses = self.core.storage.all_status()

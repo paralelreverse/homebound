@@ -52,6 +52,7 @@ import androidx.work.WorkManager
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import io.github.homebound.MainActivity
+import io.github.homebound.backup.Warnings
 import io.github.homebound.backup.formatBytes
 import io.github.homebound.data.ActivityLog
 import io.github.homebound.data.Category
@@ -151,6 +152,8 @@ fun MainScreen(activity: MainActivity) {
                         Link.setup(ctx)
                         LocalIndex.get(ctx).clear()
                         Triggers.cancelAutomatic(ctx)
+                        Warnings.setup(ctx)
+                        Warnings.check(ctx)
                         paired = false
                     }
                 }
@@ -233,7 +236,7 @@ private fun PairCard(busy: Boolean, error: String?, onCode: (String) -> Unit) {
 // ---------------------------------------------------------------------- status
 
 @Composable
-private fun StatusCard(settings: Settings, running: WorkInfo?, waiting: Boolean, @Suppress("UNUSED_PARAMETER") tick: Int) {
+private fun StatusCard(settings: Settings, running: WorkInfo?, waiting: Boolean, tick: Int) {
     val ctx = LocalContext.current
     SectionCard("Paired with ${settings.serverName}") {
         val last = settings.lastBackup
@@ -244,6 +247,13 @@ private fun StatusCard(settings: Settings, running: WorkInfo?, waiting: Boolean,
         if (settings.lastResult.isNotEmpty()) {
             Text(settings.lastResult, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val warnings = remember(tick, now, running == null) { Warnings.current(ctx) }
+        for (w in warnings) {
+            Column {
+                Text(w.title, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
+                Text(w.text, style = MaterialTheme.typography.bodySmall)
+            }
         }
         if (running != null) {
             val p = running.progress
@@ -292,7 +302,7 @@ private fun PermissionsCard(settings: Settings, @Suppress("UNUSED_PARAMETER") ti
             runtime(Manifest.permission.READ_CONTACTS)) { request.launch(arrayOf(Manifest.permission.READ_CONTACTS)) })
         if (settings.isEnabled(Category.CALENDAR)) add(Perm("Calendar", "Back up your calendar events",
             runtime(Manifest.permission.READ_CALENDAR)) { request.launch(arrayOf(Manifest.permission.READ_CALENDAR)) })
-        if (Build.VERSION.SDK_INT >= 33) add(Perm("Notifications", "Show backup progress",
+        if (Build.VERSION.SDK_INT >= 33) add(Perm("Notifications", "Show progress, and warn you when backups stop",
             runtime(Manifest.permission.POST_NOTIFICATIONS)) { request.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) })
         add(Perm("Unrestricted battery", "Lets backups start by themselves when you get home",
             Permissions.ignoresBatteryOptimizations(ctx)) {
@@ -353,6 +363,12 @@ private fun OptionsCard(settings: Settings) {
         SwitchRow("Back up automatically", "When this phone joins the Wi-Fi network your PC is on", settings.autoBackup) {
             settings.autoBackup = it
             if (it) Triggers.setup(ctx) else Triggers.cancelAutomatic(ctx)
+        }
+        SwitchRow("Warn me when backups stop",
+            (if (settings.warnAfterDays > 0) "After ${settings.warnAfterDays} days without one (set on the PC), or when "
+            else "When ") + "the PC's backup drives have a problem", settings.warnings) {
+            settings.warnings = it
+            Warnings.check(ctx)
         }
         SwitchRow("Only while charging", null, settings.onlyWhileCharging) {
             settings.onlyWhileCharging = it

@@ -213,7 +213,7 @@ class Mirror(threading.Thread):
         self.core = core
         self.wake = threading.Event()
         self.stopping = False
-        self.status = {"pending": 0, "last_error": ""}
+        self.status = {"pending": 0, "last_error": "", "full": False, "failed": 0}
 
     def stop(self):
         self.stopping = True
@@ -246,6 +246,7 @@ class Mirror(threading.Thread):
             self.status["pending"] = core.db.one("SELECT COUNT(*) AS n FROM files WHERE mirrored = 0 "
                                                  "AND problem IS NULL")["n"]
             if not rows:
+                self._finished()
                 return
             for r in rows:
                 if self.stopping:
@@ -257,8 +258,9 @@ class Mirror(threading.Thread):
                     src = core.storage.abs_path(r["location_id"], r["rel_path"])
                     dst = mroot / r["rel_path"]
                     if shutil.disk_usage(mroot).free - r["size"] < reserve:
-                        self.status["last_error"] = "Mirror drive is full"
+                        self.status.update(last_error="Mirror drive is full", full=True)
                         return
+                    self.status["full"] = False
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     tmp = dst.with_name(dst.name + ".homebound-tmp")
                     shutil.copy2(src, tmp)
@@ -270,6 +272,17 @@ class Mirror(threading.Thread):
                     core.db.execute("UPDATE files SET mirrored = -1 WHERE device_id=? AND path=?",
                                     (r["device_id"], r["path"]))
             time.sleep(0)
+
+    def _finished(self):
+        """Everything was tried.  Files on a drive that isn't connected now aren't the mirror's fault."""
+        core = self.core
+        online = [s["id"] for s in core.storage.all_status() if s["online"]]
+        self.status["full"] = False
+        self.status["failed"] = core.db.one(
+            "SELECT COUNT(*) AS n FROM files WHERE mirrored = -1 AND problem IS NULL "
+            f"AND location_id IN ({','.join('?' * len(online))})", online)["n"]
+        if not self.status["failed"]:
+            self.status["last_error"] = ""
 
     def _mark(self, r):
         self.core.db.execute("UPDATE files SET mirrored = 1 WHERE device_id=? AND path=? AND sha256=?",
