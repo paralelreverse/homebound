@@ -1,4 +1,4 @@
-# Flatpak manifest for Homebound.
+# Flatpak manifest for Proto-link.
 #
 #   flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50
 #   flatpak-builder --user --install --force-clean build-dir io.github.homebound.Homebound.yml
