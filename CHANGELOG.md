@@ -13,6 +13,15 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 - Pairing again by scanning the code, without unpairing in the app first, left older files out of the new backup.
 - Phones that are already paired are recognised once the updated app has made a backup. Double backups from before stay.
 
+**Tested**
+- 9 new server tests (`linux/tests/test_pairing.py`), also inside the Flatpak; the desktop test pairs the same phone twice.
+- A database of the version before, with 200,000 files added: it opens, and unpairing and pairing again keep every entry
+  (with that many files, pairing again takes about 12 seconds).
+- Android 16 emulator against the real server: updating the app, reinstalling it with one photo deleted and one new, then
+  "Unpair" on the PC and scanning again. Each time one phone, one folder, only the new photo sent, the deleted one marked.
+- **Not tested:** real phones, an app signed with another key (Android then gives it another id), work profiles,
+  phones with several users. Videos already replaced by their small copy are covered by a server test only.
+
 **Honest status of text messages** (claude)
 - A text sent from the PC was shown as sent although the phone had no signal. The phone now waits for the mobile network's
   answer, and the PC shows "Sending…", "Sent", or "Not sent" with the reason and a "Try Again" button.

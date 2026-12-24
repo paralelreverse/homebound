@@ -171,6 +171,21 @@ class PairAgain(unittest.TestCase):
             self.assertEqual((self.drives[1] / "Pixel/Photos" / path.partition("/")[2]).read_bytes(), data)
         self.assertEqual(len(self.on_disk()), 3)                        # nothing on the old drive was touched
 
+    def test_small_copy_on_the_phone(self):
+        """The phone swapped a 4K video for its small copy.  Later it must not count as a new, changed video."""
+        a, path = self.pair(), "primary/DCIM/v.mp4"
+        big, small = os.urandom(90_000), os.urandom(10_000)
+        _, sha = a.upload(path, "videos", big)
+        self.core.db.execute("INSERT INTO transcodes(device_id, orig_sha256, path, state, out_sha256, out_size, orig_size, "
+                             "created, updated) VALUES (?,?,?,'delivered',?,?,?,1,1)",
+                             (a.id, sha, path, hashlib.sha256(small).hexdigest(), len(small), len(big)))
+        for unpair in (False, True):
+            if unpair:
+                self.core.remove_device(a.id)
+            self.assertEqual(self.pair().upload(path, "videos", small)[0], "have")
+            self.assertEqual(self.core.db.one("SELECT sha256 FROM files WHERE path=?", (path,))[0], sha)
+        self.assertEqual((self.drives[0] / "Pixel/Videos/DCIM/v.mp4").read_bytes(), big)
+
     def test_removed_drive_with_a_mirror(self):
         """The mirror drive still has the files: they needn't be sent again."""
         a = self.pair()
