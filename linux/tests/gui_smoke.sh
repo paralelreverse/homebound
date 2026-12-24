@@ -68,7 +68,8 @@ page overview; shot 4-overview
 gdbus call --session -d $APP -o /io/github/homebound/Devices -m io.github.homebound.Devices.List | tee "$OUT/devices.txt"
 grep -q 'Galaxy Buds2 Pro.*"battery": 55' "$OUT/devices.txt" || fail "the desktop does not get the phone's devices"
 page messages; asked '"sms.threads"'; click 330 215 2; asked '"sms.messages"'; shot 5-messages
-xdotool type --delay 40 "On my way"; xdotool key Return; asked '"text": "On my way"'
+xdotool type --delay 40 "On my way"; xdotool key Return; asked '"text": "On my way"'; shot 5a-sending
+sleep 4; shot 5b-not-sent
 page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones

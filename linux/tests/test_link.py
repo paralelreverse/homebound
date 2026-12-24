@@ -158,6 +158,16 @@ class PhoneLink(unittest.TestCase):
         self.assertEqual(self.link.overview()[0]["devices"], want)
         self.assertEqual(self.link.overview()[0]["battery"], 82)
 
+    def test_result_of_a_text(self):
+        self.phone.answers["sms.send"] = lambda m: {"thread": 7}
+        self.assertEqual(self.link.request(self.a_id, "sms.send", number="+1555", text="Hi", key="k")["thread"], 7)
+        self.assertEqual(self.phone.expect("sms.send")["key"], "k")
+        self.phone.event("sms.status", state="failed", number="+1555", name=None, text="Hi", error="No signal. " * 100, extra=1)
+        got = self.kinds("sms.status")[0]
+        self.assertEqual((got["state"], got["number"], got["name"], got["text"]), ("failed", "+1555", "", "Hi"))
+        self.assertEqual(len(got["error"]), 300)
+        self.assertNotIn("extra", got)
+
     def test_requests(self):
         self.phone.answers["sms.threads"] = lambda m: {"threads": [{"id": 7, "name": "Ana"}]}
         self.assertEqual(self.link.request(self.a_id, "sms.threads")["threads"][0]["id"], 7)

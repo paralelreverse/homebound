@@ -231,7 +231,8 @@ class LinkService : Service() {
             "sms.threads" -> { need(LinkFeature.MESSAGES); return Texts.threads(this) }
             "sms.messages" -> { need(LinkFeature.MESSAGES)
                 return Texts.messages(this, m.getLong("thread"), m.optLong("before", Long.MAX_VALUE)) }
-            "sms.send" -> { need(LinkFeature.MESSAGES); Texts.send(this, m.getString("number"), m.getString("text")) }
+            "sms.send" -> { need(LinkFeature.MESSAGES)
+                return JSONObject().put("thread", Outgoing.send(this, m.getString("number"), m.getString("text"), m.optString("key"))) }
             "media" -> { need(LinkFeature.MEDIA); NotificationMirror.instance?.media(m.getString("player"), m.getString("command")) }
             "notification.dismiss" -> { need(LinkFeature.NOTIFICATIONS); NotificationMirror.instance?.dismiss(m.getString("key")) }
             "notification.action" -> { need(LinkFeature.NOTIFICATIONS)

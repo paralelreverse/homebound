@@ -5,6 +5,14 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Honest status of text messages** (claude)
+- A text sent from the PC was shown as sent although the phone had no signal. The phone now waits for the mobile network's
+  answer, and the PC shows "Sending…", "Sent", or "Not sent" with the reason and a "Try Again" button.
+- If a text fails while another window is in front, the PC shows a pop-up. If the PC is gone by then, the phone does.
+- Pressing Send again after the phone's answer got lost no longer sends the text twice.
+- Drafts on the phone are no longer shown as sent messages, and picture messages that failed are marked.
+- Removed the finished task `mirror-errors` (done with the warnings below).
+
 **Warnings when backups stop** (claude)
 - The PC warns (pop-up, banner, "Needs attention" on the Phones and Storage pages, admin page, `homebound status`) when a phone
   has no complete backup for 7 days, a backup drive is unplugged for a day, no drive can take backups, the drives are

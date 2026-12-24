@@ -201,6 +201,16 @@ class HomeboundApp(Adw.Application):
                 self.send_notification(f"{device_id}:call", n)
             else:
                 self.withdraw_notification(f"{device_id}:call")
+        elif kind == "sms.status" and data["state"] == "failed":
+            title = f"Your text to {data['name'] or data['number']} was not sent"
+            if self.window and self.window.is_active():
+                self.window.toast(f"{title}. {data['error']}")
+            else:
+                n = Gio.Notification.new(title)
+                n.set_body("\n".join(t for t in (data["error"], data["text"]) if t))
+                n.set_priority(Gio.NotificationPriority.HIGH)
+                n.set_default_action_and_target("app.page", GLib.Variant("s", "messages"))
+                self.send_notification(None, n)
         elif kind in ("clipboard", "share"):
             self._text_from_phone(data["text"], name)
         elif kind == "transfer" and data["state"] == "done" and data.get("shared"):
