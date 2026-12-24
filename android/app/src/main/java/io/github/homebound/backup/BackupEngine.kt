@@ -82,6 +82,7 @@ class BackupEngine(
     private var checkedFiles = 0
     private var failedFiles = 0
     private var resentFiles = 0
+    private var resentBytes = 0L
     private var lostFiles = 0
     private var replacedVideos = 0
     private var freedBytes = 0L
@@ -156,16 +157,15 @@ class BackupEngine(
         }
         val parts = mutableListOf<String>()
         val newFiles = uploadedFiles - resentFiles
-        if (newFiles > 0) parts += "$newFiles new files (${formatBytes(uploadedBytes)})"
-        if (resentFiles > 0) parts += "${files(resentFiles)} sent again (missing or damaged on the PC)"
+        if (newFiles > 0) parts += "$newFiles new files (${formatBytes(uploadedBytes - resentBytes)})"
         if (replacedVideos > 0) parts += "$replacedVideos videos shrunk, ${formatBytes(freedBytes)} freed"
         if (failedFiles > 0) parts += "$failedFiles files could not be read"
         val summary = when {
             error != null -> error
-            parts.isEmpty() -> "Everything is backed up"
+            parts.isEmpty() -> if (lostFiles > 0) "Everything on this phone is backed up" else "Everything is backed up"
             else -> "Backed up " + parts.joinToString(" · ")
-        } + if (error == null && lostFiles > 0)
-            "\n${files(lostFiles)} missing or damaged on the PC, and no longer on this phone" else ""
+        } + (if (resentFiles > 0) "\nSent ${files(resentFiles)} again, missing or damaged on the PC" else "") +
+            (if (lostFiles > 0) "\n${files(lostFiles)} missing or damaged on the PC, and no longer on this phone" else "")
         log(summary)
         if (error == null) settings.lastBackup = System.currentTimeMillis()
         settings.lastResult = summary
@@ -248,6 +248,7 @@ class BackupEngine(
         val here by lazy { items.associateBy { it.path } }
         val deadline = System.currentTimeMillis() + CHECK_WAIT_MS
         val before = uploadedFiles
+        val bytesBefore = uploadedBytes
         val handled = HashSet<String>()
         var after: String? = null
         try {
@@ -280,6 +281,7 @@ class BackupEngine(
             if (e.error != "not_found") throw e // not_found: an older PC that doesn't know this question
         } finally {
             resentFiles = uploadedFiles - before
+            resentBytes = uploadedBytes - bytesBefore
         }
     }
 

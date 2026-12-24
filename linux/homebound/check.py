@@ -25,7 +25,7 @@ from .storage import StorageError
 
 DAY = 86400
 CHUNK = 4 << 20
-FRESH = DAY         # a full check this recent is good enough before a phone gives up an original
+RESUME = 600        # a phone that continues an interrupted download within 10 minutes needs no new check
 
 # SQL: the phone should still have the file (it wasn't deleted there, or replaced by the small copy of a video)
 ON_PHONE = ("f.deleted_on_device=0 AND NOT EXISTS (SELECT 1 FROM transcodes t WHERE t.device_id=f.device_id "
@@ -78,6 +78,7 @@ class Checker(threading.Thread):
         self._last_quick = time.time() - DAY + 300  # first round 5 minutes after the start
         self._force_since = 0.0                 # "Check now": everything not checked since then
         self._found: dict[tuple, list[str]] = {}
+        self._released: dict[tuple, float] = {}  # (device, original's sha) -> until when it counts as just checked
 
     # ------------------------------------------------------------- public
     def stop(self):
@@ -187,17 +188,27 @@ class Checker(threading.Thread):
         return bool(self.core.db.one(f"SELECT 1 FROM files f WHERE device_id=? AND path=? AND {ON_PHONE}",
                                      (row["device_id"], row["path"])))
 
+    def release_original(self, device_id: str, sha: str) -> bool:
+        """The phone asks for the small copy, to replace its original with it: read ours now, however recently
+        it was checked.  This is the last moment to notice that it went bad."""
+        now, key = time.time(), (device_id, sha)
+        self._released = {k: until for k, until in self._released.items() if until > now}
+        if key not in self._released:
+            if not self.original_is_safe(device_id, sha):
+                return False
+            # When reading took so long that the phone gave up waiting, it finds the answer ready next time.
+            self._released[key] = time.time() + (DAY if time.time() - now > 200 else RESUME)
+        return True
+
     def original_is_safe(self, device_id: str, sha: str) -> bool:
-        """Before a phone replaces a video by its small copy: is the original really on the drive?"""
+        """Read the original of a video back from the drive: is it still what the phone sent?"""
         row = self.core.db.one("SELECT * FROM files WHERE device_id=? AND sha256=? "
                                "ORDER BY problem IS NOT NULL, verified_at DESC LIMIT 1", (device_id, sha))
         if not row:
             return False
         if not row["problem"]:
-            fresh = time.time() - row["verified_at"] < FRESH
-            if self.state(row, full=not fresh, go_on=lambda: not self.stopping) == "":
-                if not fresh:
-                    self._mark_good(row)
+            if self.state(row, full=True, go_on=lambda: not self.stopping) == "":
+                self._mark_good(row)
                 return True
         state = self.confirm(row, full=True)
         self._report()

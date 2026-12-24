@@ -46,7 +46,7 @@ All other calls send `Authorization: Bearer <device_id>.<device_key>`.
 | `POST /api/v1/files/deleted {paths}` | marks files gone from the phone (the PC keeps them) |
 | `GET /api/v1/files/lost?after=<path>` | this phone's files that are missing or damaged on the PC → `{checking, items:[{path, sha256}], next}`. `checking: true`: the quick check that `session/start` begins isn't finished, so ask again. `404` from a PC before 1.3 |
 | `GET /api/v1/transcodes` | → `{pending, items:[{orig_sha256, path, out_sha256, out_size, orig_size}]}` |
-| `GET /api/v1/transcodes/<sha>/download` | the small copy; supports `Range: bytes=N-`. The PC first reads the original back from the drive (unless it did within a day, so the answer can take minutes) and answers `409 original_not_safe` when it can't confirm it: the phone then keeps its own |
+| `GET /api/v1/transcodes/<sha>/download` | the small copy; supports `Range: bytes=N-`. The PC first reads the original back from the drive (not again within 10 minutes, for resuming), so the answer can take minutes, and answers `409 original_not_safe` when it can't confirm it: the phone then keeps its own |
 | `POST /api/v1/transcodes/<sha>/replaced` | phone swapped its copy; the PC keeps the small copy for restores (`transcode.keep_small_copies`, default on) or deletes it |
 | `POST /api/v1/transcodes/<sha>/discard` | phone no longer has that video unchanged |
 | `POST /api/v1/session/finish {status, stats}` | records the "last backup" time and stats |

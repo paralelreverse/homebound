@@ -649,7 +649,7 @@ class HomeboundCore:
         job = self.transcode_job(dev, sha)
         if job["state"] != "done":
             raise ApiError(409, "not_ready")
-        if not self.checker.original_is_safe(dev["id"], sha):
+        if not self.checker.release_original(dev["id"], sha) or not self._may_replace(dev, sha):
             raise ApiError(409, "original_not_safe", f"The PC can't confirm that the original of "
                            f"{Path(job['path']).name} is safe, so the phone keeps it.")
         try:

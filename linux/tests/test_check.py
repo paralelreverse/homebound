@@ -237,6 +237,17 @@ class BackupCheck(unittest.TestCase):
         self.core.db.execute("DELETE FROM transcodes WHERE orig_sha256=?", (sha,))
         self.phone.upload(path, "photos", data)
 
+    def test_original_damaged_right_after_a_check(self):
+        path, data, sha, f, small = self.ready_copy()
+        self.assertEqual(self.full_check()["bad"], 0)
+        f.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+        self.assertEqual(self.fetch(sha)[0], 409)  # a check from a second ago isn't good enough
+        self.phone.upload(path, "photos", data)
+        self.assertEqual(self.fetch(sha)[1], small)
+        f.unlink()                                 # gone during an interrupted download
+        self.assertEqual(self.fetch(sha)[0], 409)
+        self.phone.upload(path, "photos", data)
+
     def test_original_lost_after_the_swap(self):
         path, data, sha, f, small = self.ready_copy()
         self.phone.call("POST", f"/api/v1/transcodes/{sha}/replaced", {})

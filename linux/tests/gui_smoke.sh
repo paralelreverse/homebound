@@ -10,9 +10,11 @@ TESTS=$(realpath "$(dirname "$0")")
 export GSK_RENDERER=cairo
 if [ -n "${HOMEBOUND_SOURCE:-}" ]; then
     CONFIG=$HOME/.config/homebound/config.json
+    DB=$HOME/.local/share/homebound/homebound.sqlite3
     app() { (cd "$TESTS/.." && exec python3 -m homebound "$@"); }
 else
     CONFIG=$HOME/.var/app/$APP/config/homebound/config.json
+    DB=$HOME/.var/app/$APP/data/homebound/homebound.sqlite3
     app() { flatpak run --env=GSK_RENDERER=cairo $APP "$@"; }
 fi
 
@@ -71,6 +73,9 @@ page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones
 page storage; xdotool mousemove 600 500 click --repeat 20 --delay 30 5; sleep 1; shot 11-backup-check
+click 817 743 3  # "Check Now"
+python3 -c 'import sqlite3, sys; sys.exit(not sqlite3.connect(sys.argv[1]).execute("SELECT 1 FROM events WHERE message LIKE ?", ("Backup check finished%",)).fetchone())' "$DB" \
+    || fail "\"Check Now\" did nothing"
 xdotool search --name '^Proto-link$' windowsize --sync 400 700; sleep 2; shot 9-narrow
 page messages; shot 10-narrow-messages
 stop
