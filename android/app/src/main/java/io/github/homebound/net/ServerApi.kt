@@ -185,11 +185,12 @@ class ServerApi(
             "after" to after, "limit" to "2000", "deleted" to if (includeDeleted) "1" else null)).get().build())
             .execute().use { it.json() }
 
-    /** Downloads one backed-up file (or its phone-sized copy), resuming at dest.length(). */
-    fun downloadRestoreFile(source: String, path: String, small: Boolean, dest: File,
+    /** Downloads one backed-up file (or its phone-sized copy), resuming at dest.length().
+     *  [verify]: what came last time was wrong, so the PC checks its copy first and uses another one if needed. */
+    fun downloadRestoreFile(source: String, path: String, small: Boolean, dest: File, verify: Boolean,
                             cancelled: () -> Boolean, onBytes: (Long) -> Unit) =
-        download(url("/restore/$source/file", "path" to path, "small" to if (small) "1" else null),
-            dest, cancelled, onBytes)
+        download(url("/restore/$source/file", "path" to path, "small" to if (small) "1" else null,
+            "verify" to if (verify) "1" else null), dest, cancelled, onBytes)
 
     private fun download(url: HttpUrl, dest: File, cancelled: () -> Boolean, onBytes: (Long) -> Unit) {
         val start = if (dest.exists()) dest.length() else 0L

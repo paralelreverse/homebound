@@ -85,6 +85,7 @@ class HomeboundCore:
         self._locks_guard = threading.Lock()
         self._hashers: dict[str, tuple] = {}   # upload id -> (sha256 object, bytes hashed)
         self.active_sessions: dict[str, dict] = {}
+        self._other_copy_noted: dict[tuple, float] = {}
 
     # ================================================================ lifecycle
     def start(self) -> None:
@@ -748,7 +749,10 @@ class HomeboundCore:
             items.append(item)
         return {"items": items, "next": items[-1]["path"] if more else None}
 
-    def restore_file(self, dev: dict, source_id: str, path: str, small: bool) -> Path:
+    def restore_file(self, dev: dict, source_id: str, path: str, small: bool, verify: bool = False) -> Path:
+        """Where to read a backed-up file from.  When the drive it was stored on is gone, or the file there is
+        missing or damaged, that is the mirror drive or any other copy.
+        verify: the phone got wrong content.  Read our copies completely, and only offer one that is right."""
         src = self._restore_source(dev, source_id)
         row = self.db.one("SELECT * FROM files WHERE device_id=? AND path=?", (src["id"], path))
         if not row:
@@ -759,10 +763,42 @@ class HomeboundCore:
                                 "state IN ('done','delivered') AND out_rel IS NOT NULL", (src["id"], row["sha256"]))
                 if not t:
                     raise ApiError(404, "no_small_copy")
-                return self.storage.abs_path(t["location_id"], t["out_rel"])
+                p = self.storage.abs_path(t["location_id"], t["out_rel"])
+                if verify and sha256_file(p) != t["out_sha256"]:
+                    raise ApiError(404, "file_damaged", "The PC's small copy of this video is damaged.")
+                return p
+        except (OSError, StorageError) as e:
+            raise ApiError(507, "storage_unavailable", str(e)) from None
+        state = self.checker.confirm(row, full=True) if verify else row["problem"] or self.checker.state(row, full=False)
+        if state == "":
             return self.storage.abs_path(row["location_id"], row["rel_path"])
+        other = self.checker.find_copy(row, full=verify)
+        if other:
+            self._note_other_copy(dev, row)
+            return other
+        if state:
+            raise ApiError(404, f"file_{state}", f"The PC's copy is {state}, and there is no other one.")
+        try:
+            self.storage.root(row["location_id"])
         except StorageError as e:
             raise ApiError(507, "storage_unavailable", str(e)) from None
+        raise ApiError(507, "storage_unavailable", "The PC can't read this file now.")
+
+    def _note_other_copy(self, dev: dict, row) -> None:
+        """Say once per hour and drive that a restore doesn't use the main copies."""
+        key, now = (dev["id"], row["location_id"]), time.time()
+        if now - self._other_copy_noted.get(key, 0) > 3600:
+            self._other_copy_noted[key] = now
+            loc = self.storage.location(row["location_id"])
+            self.events.log(f"Restoring from the mirror drive or another copy, because files on "
+                            f"'{loc['label'] if loc else 'a removed drive'}' can't be used", "warning", dev["id"])
+
+    def restore_read_failed(self, source_id: str, path: str) -> None:
+        """The drive gave an error in the middle of a file: find out what is wrong, so the phone's next try gets a
+        repaired file or another copy instead of stopping at the same spot."""
+        row = self.db.one("SELECT * FROM files WHERE device_id=? AND path=?", (source_id, path))
+        if row:
+            self.checker.confirm(row, full=True)
 
     # ================================================================== status
     def device_status(self, dev: dict) -> dict:

@@ -185,6 +185,101 @@ class BackupCheck(unittest.TestCase):
         self.assertEqual(got, sorted(paths))
         self.core.db.execute(f"DELETE FROM files WHERE path IN ({','.join('?' * 5)})", paths)
 
+    # ----------------------------------------------------------------- restore
+    def mirrored(self):
+        loc = next((l for l in self.core.storage.locations() if l["path"] == str(self.hdd3.resolve())), None) \
+            or self.core.storage.add_location(str(self.hdd3), "Mirror")
+        self.core.config.update(lambda d: d.update(mirror_location=loc["id"]))
+        path, data, sha, f = self.photo()
+        self.wait(lambda: self.row(path)["mirrored"] == 1)
+        return path, data, f, self.hdd3 / f.relative_to(self.hdd1)
+
+    def restore(self, path, verify=False, start=0):
+        q = test_e2e.urllib.parse.urlencode({"path": path, **({"verify": 1} if verify else {})})
+        st, r, _ = self.phone.call("GET", f"/api/v1/restore/{self.device_id}/file?{q}", headers={"Range": f"bytes={start}-"})
+        return st, r
+
+    def test_restore_from_the_mirror_when_the_drive_died(self):
+        path, data, f, m = self.mirrored()
+        only, _, _, _ = self.photo()
+        self.wait(lambda: self.row(only)["mirrored"] == 1)
+        (self.hdd3 / self.row(only)["rel_path"]).unlink()
+        marker = self.hdd1 / MARKER
+        marker.rename(self.hdd1 / "away")
+        try:
+            self.assertEqual(self.restore(path), (200, data))
+            self.assertEqual(self.restore(path, start=20_000), (206, data[20_000:]))  # a download that the dead drive began
+            self.assertEqual(self.restore(path, verify=True), (200, data))
+            self.assertEqual(self.restore(only)[0], 507)  # really nowhere: says that the drive is offline
+            # the dead drive is taken out of the list and the mirror becomes a normal drive
+            locs = self.core.config.get("locations")
+            self.core.storage.remove_location(self.loc1)
+            self.core.config.update(lambda d: d.update(mirror_location=None))
+            try:
+                self.assertEqual(self.restore(path), (200, data))
+            finally:
+                self.core.config.update(lambda d: d.update(locations=locs))
+            m.write_bytes(b"q" * len(data))  # the last copy is damaged as well
+            self.assertEqual(self.restore(path, verify=True)[0], 507)
+        finally:
+            (self.hdd1 / "away").rename(marker)
+        self.assertEqual(self.restore(path), (200, data))
+        self.assertEqual(sum("Restoring from the mirror" in e["message"] for e in self.core.events.recent(300)), 1)
+
+    def test_restore_when_the_main_copy_is_bad(self):
+        path, data, f, m = self.mirrored()
+        f.unlink()
+        self.assertEqual(self.restore(path), (200, data))
+        path, data, f, m = self.mirrored()
+        f.write_bytes(b"w" * len(data))                                  # same size: only the phone notices...
+        self.assertEqual(self.restore(path), (200, b"w" * len(data)))
+        self.assertEqual(self.restore(path, verify=True), (200, data))  # ...asks again, and the PC repairs its copy
+        self.assertEqual(f.read_bytes(), data)
+
+    def test_restore_bad_file_without_another_copy(self):
+        path, data, _, f = self.photo()
+        f.write_bytes(b"w" * len(data))
+        st, r = self.restore(path, verify=True)
+        self.assertEqual((st, r["error"]), (404, "file_damaged"))
+        f.unlink()
+        self.assertEqual(self.restore(path)[0], 404)
+        self.phone.upload(path, "photos", data)
+        self.assertEqual(self.restore(path), (200, data))
+
+    def test_restore_continues_after_a_read_error(self):
+        """A bad sector: the drive fails in the middle of the file.  The next try must not stop there again."""
+        path, data, f, m = self.mirrored()
+        from homebound import check, server
+        real, target = open, str(f.resolve())
+
+        class BadSector:
+            def __init__(self, file): self.file, self.n = file, 0
+            def __enter__(self): return self
+            def __exit__(self, *a): self.file.close()
+            def __getattr__(self, name): return getattr(self.file, name)
+            def read(self, n=-1):
+                self.n += 1
+                if self.n > 1:
+                    raise OSError(5, "Input/output error")
+                return self.file.read(10_000)
+
+        def bad_open(p, *a, **k):
+            file = real(p, *a, **k)
+            return BadSector(file) if str(Path(p).resolve()) == target and f.exists() and f.read_bytes() == data and bad[0] else file
+        bad = [True]
+        server.open = check.open = bad_open
+        try:
+            try:
+                got = self.restore(path)[1]
+            except test_e2e.http.client.IncompleteRead as e:
+                got = e.partial
+            self.assertEqual(got, data[:10_000])
+            self.wait(lambda: any((self.hdd1 / "Test_ Pixel_9_/.damaged/Photos/DCIM").glob(f"{f.stem}*")))
+            bad[0] = False  # the repaired copy is on other sectors
+            self.assertEqual(self.restore(path, start=10_000), (206, data[10_000:]))
+        finally:
+            del server.open, check.open
+
     # ------------------------------------------------------------------ videos
     def ready_copy(self):
         """A video whose small copy is ready for the phone (without needing ffmpeg)."""

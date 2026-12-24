@@ -5,6 +5,14 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Restore from the mirror drive** (claude)
+- Before, a restore failed when the main drive was dead or unplugged, although the mirror drive had every file.
+- The PC now sends another copy (mirror drive first, then any other drive) when the main one can't be used. The phone
+  checks every file; when one is wrong it asks again, and the PC reads its copies completely and repairs the bad one.
+- A drive that fails in the middle of a file no longer stops the restore at the same spot again and again.
+- One lost list (messages, calls, contacts, calendar, apps) no longer stops the whole restore, and the phone's activity
+  log says why a file couldn't be restored.
+
 **Backups check themselves** (claude)
 - Before, the phone said "Everything is backed up" although a file had been deleted or damaged on the PC, and the PC
   offered the small copy of a 4K video although its original was gone.
