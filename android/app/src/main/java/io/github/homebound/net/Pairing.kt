@@ -1,5 +1,6 @@
 package io.github.homebound.net
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -37,6 +38,16 @@ object Pairing {
         AndroidSettings.Global.getString(ctx.contentResolver, AndroidSettings.Global.DEVICE_NAME)
             ?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}"
 
+    /**
+     * Lets this PC, and only this one, recognise the phone after the app was reinstalled. Android gives every app
+     * its own id; a factory reset changes it.
+     */
+    @SuppressLint("HardwareIds")
+    fun phoneId(ctx: Context, serverId: String): String {
+        val id = AndroidSettings.Secure.getString(ctx.contentResolver, AndroidSettings.Secure.ANDROID_ID)
+        return if (id.isNullOrBlank() || serverId.isEmpty()) "" else sha256Hex("$id:$serverId".toByteArray())
+    }
+
     /** Blocking; call from a background thread.  Returns null on success, else an error message. */
     fun pair(ctx: Context, code: PairingCode): String? {
         val settings = Settings(ctx)
@@ -57,9 +68,11 @@ object Pairing {
             try {
                 val api = ServerApi(ep.host, ep.port, code.fingerprint, null, network)
                 val r = api.pair(code.token, deviceName(ctx), "${Build.MANUFACTURER} ${Build.MODEL}",
-                    "Android ${Build.VERSION.RELEASE}")
-                if (settings.serverId.isNotEmpty() && settings.serverId != r.getString("server_id")) {
-                    LocalIndex.get(ctx).clear() // a different PC: it has none of our files
+                    "Android ${Build.VERSION.RELEASE}", phoneId(ctx, code.serverId))
+                val continued = r.optBoolean("continued")
+                if (settings.deviceId != r.getString("device_id")) {
+                    LocalIndex.get(ctx).clear() // a different backup: ask the PC about every file
+                    settings.compareWithPc = continued
                 }
                 settings.savePairing(
                     serverId = r.getString("server_id"), serverName = r.optString("server_name", code.serverName),
@@ -67,7 +80,7 @@ object Pairing {
                     deviceKey = r.getString("device_key"), hosts = code.hosts, port = ep.port,
                     discoveryPort = code.discoveryPort, host = ep.host,
                 )
-                ActivityLog.add(ctx, "Paired with ${settings.serverName}")
+                ActivityLog.add(ctx, "Paired with ${settings.serverName}" + if (continued) " again: the earlier backup continues" else "")
                 return null
             } catch (e: ApiException) {
                 return e.message

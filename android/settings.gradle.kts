@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Homebound"
+rootProject.name = "Proto-link"
 include(":app")
