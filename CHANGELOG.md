@@ -20,6 +20,13 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
   its remembered checksum is read again at the next backup, instead of failing every time. A fully downloaded small copy from
   an interrupted run no longer blocks the video swap.
 
+**Tested**
+- 16 new server tests (`linux/tests/test_check.py`), also inside the Flatpak; the window test presses "Check Now".
+- Android 16 emulator against the real server: a deleted photo and one with a single flipped bit were sent again and
+  are identical afterwards. A 4K original that went bad just before the swap: the phone kept its own, sent it again at the
+  next backup, and only then took the small copy.
+- **Not tested:** real phones, really failing drives, how long a check takes on terabytes.
+
 ## 1.2.0 (2026-12-23)
 
 By claude.
