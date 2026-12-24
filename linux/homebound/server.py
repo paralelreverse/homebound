@@ -47,6 +47,7 @@ ROUTES = [
     ("POST", rf"/api/v1/transcodes/{_SHA}/discard", "transcode_discard", True),
     ("GET", r"/api/v1/restore/sources", "restore_sources", True),
     ("GET", rf"/api/v1/restore/{_DEV}/manifest", "restore_manifest", True),
+    ("GET", rf"/api/v1/restore/{_DEV}/browse", "restore_browse", True),
     ("GET", rf"/api/v1/restore/{_DEV}/file", "restore_file", True),
     ("GET", r"/api/v1/link/stream", "link_stream", True),
     ("POST", r"/api/v1/link/events", "link_events", True),
@@ -155,29 +156,32 @@ class Handler(BaseHTTPRequestHandler):
         return dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
 
     def _send_file(self, path):
-        """Stream a file, honouring "Range: bytes=N-" so interrupted downloads resume."""
+        """Stream a file, honouring "Range: bytes=N-" so interrupted downloads resume, and "bytes=N-M" for a part."""
         try:
             size = path.stat().st_size
         except OSError:
             raise ApiError(404, "file_missing", "The file is missing from the backup drive.") from None
-        start = 0
-        m = re.match(r"bytes=(\d+)-$", self.headers.get("Range", "").strip())
+        start, end = 0, size
+        m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range", "").strip())
         if m:
             start = int(m.group(1))
             if start >= size and size > 0:
                 raise ApiError(416, "bad_range")
-        self.send_response(206 if start else 200)
+            if m.group(2):
+                end = max(start, min(size, int(m.group(2)) + 1))
+        partial = start > 0 or end < size
+        self.send_response(206 if partial else 200)
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(size - start))
+        self.send_header("Content-Length", str(end - start))
         self.send_header("Accept-Ranges", "bytes")
-        if start:
-            self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end - 1}/{size}")
         self.end_headers()
         with open(path, "rb") as f:
             f.seek(start)
             while True:
                 try:
-                    chunk = f.read(1 << 20)
+                    chunk = f.read(1 << 20 if end == size else min(1 << 20, end - f.tell()))
                 except OSError as e:  # the drive, not the connection
                     self.close_connection = True
                     raise DriveError(str(e)) from None
@@ -284,6 +288,15 @@ class Handler(BaseHTTPRequestHandler):
             limit = 2000
         self._json(self.core.restore_manifest(dev, source, cats, q.get("after", ""), limit,
                                               include_deleted=q.get("deleted") == "1"))
+
+    def h_restore_browse(self, dev, source):
+        q = self._query()
+        try:
+            offset, limit = int(q.get("offset", 0)), int(q.get("limit", 500))
+        except ValueError:
+            raise ApiError(400, "bad_request", "offset and limit must be numbers") from None
+        self._json(self.core.restore_browse(dev, source, q.get("path", ""), q.get("search", ""), q.get("deleted") == "1",
+                                            [c for c in q.get("categories", "").split(",") if c], offset, limit))
 
     def h_restore_file(self, dev, source):
         q = self._query()
