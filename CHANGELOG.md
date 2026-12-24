@@ -5,7 +5,189 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
-Nothing yet.
+**Calendar backup and restore** (claude)
+- With at least one event in the calendar, every backup stored a new copy of it on the PC, even when nothing had changed.
+- A restored calendar brought back dates that had been deleted from a repeating event, and showed changed dates twice.
+- Texts with a backslash before an "n" were garbled by a restore.
+- Restoring a backup that already contained a restored calendar would have made a "(restored) (restored)" one next to it.
+
+**Tested**
+- Android 16 emulator against the real server, with a weekly event that had one date deleted: a second backup stored nothing new,
+  the deleted date stayed deleted after a restore, and restoring again duplicated nothing. Commas and semicolons came back right.
+- The published 1.3.1 APK, installed over 1.3.0: still paired, nothing sent twice.
+- **Not tested:** the backslash fix, changed (not deleted) dates, all-day events, and real calendars such as Google's.
+
+## 1.3.1 (2026-12-24)
+
+By claude. Fixes three bugs in restoring to a phone, found right after 1.3.0 was published. Everything else is the same as
+in [1.3.0](https://github.com/paralelreverse/homebound/releases/tag/v1.3.0).
+
+**Fixed** (claude)
+- Phone: picture messages from one person could be restored as a group conversation with that person and the user's own number.
+- Phone: of several picture messages that arrived in the same second, only one was restored.
+- Phone: starting an interrupted restore again saved a photo or file a second time if another file already had its name.
+- Phone: files on an SD card that can't be read at the moment are no longer reported as deleted.
+
+**Tested**
+- Android 16 emulator against the real server, with prepared messages: one person stays one person, whether or not the message
+  lists the user's own number; groups stay groups; both messages from the same second are there. A second restore added
+  nothing, neither messages nor the photo whose name was taken, and the phone's own photo with that name was untouched.
+- **Not tested:** real phones, messages from other makers' phones, and the SD card change.
+
+## 1.3.0 (2026-12-24)
+
+By claude. 1.2.0 was never published, so this is also the first download with the new name and the phone link: messages,
+notifications, calls, files, clipboard, music and "find my phone" on the PC (see 1.2.0 below).
+
+**Fixed after reading all new code once more** (claude)
+- Phone: a video that was edited or deleted while its small copy was being downloaded would have been overwritten by it.
+- Phone: when the connection broke right after a video was swapped, the PC never learned that it was, and threw its small copy away.
+- Phone: files that a backup leaves out, such as hidden ones after switching them off, were reported as deleted.
+- Phone: a picture message could be missing when paging back through a conversation. After one of several problems was
+  solved, the warning about the others disappeared.
+- PC: text typed in one conversation stayed in the field when another was opened, and could be sent to the wrong person.
+- PC: with two phones paired, choosing the other one left the first one's conversation and folder on screen.
+- PC: two numbers with the same last seven digits counted as the same person.
+- PC: a file the phone stopped fetching was shown as "being sent" forever, and an interrupted backup as "Backing up now".
+  A phone that left during a transfer was logged as a server error.
+- PC: "Your phone is ringing" was shown even when the phone had refused.
+
+**Tested**
+- 3 new server tests; all 66 pass. The desktop test types a text, opens another conversation, presses Enter there (nothing
+  is sent), and finds the text again in the first one.
+- Android 16 emulator against the real server: a 4K video edited during the download stayed as it was; a swap the PC didn't
+  hear of was reported at the next backup; a hidden file wasn't reported as deleted, a really deleted photo was.
+- **Not tested:** real phones, choosing between two phones on a real desktop, and the changed warning after one of several
+  problems is solved.
+
+**Safe group messages** (claude)
+- A group message looked like a conversation with one of its members, and a reply went only to that person. The PC now shows
+  everybody in the group and who wrote each message. It doesn't send replies to a group, and says why.
+- "Write to One…" opens the conversation with one member alone.
+- A conversation whose last message was a picture message sent from the phone could show the user's own number, so a reply
+  from the PC went to the user.
+
+**Tested**
+- The desktop test opens a group, types there (nothing is sent) and opens the list of members.
+- Android 16 emulator against the real server, with a group and a contact put into its messages: members, senders, and a
+  text to one member that stays out of the group. Repeated with a test build that can't read Android's list of members.
+- **Not tested:** real phones, a group message that really arrived, Samsung's and other makers' message tables. Where the
+  list of members can't be read, the user's own number may be shown as a member.
+
+**Recognise a phone that is paired again** (claude)
+- After reinstalling the app, or after "Unpair", the PC took the same phone for a new one and stored everything a second time.
+  Now its backup continues in the same folder. "Unpair" on the PC sets the list of its files aside instead of deleting it.
+- Files deleted on the phone while the app wasn't installed are marked as deleted, so a restore doesn't bring them back.
+- Files whose drive was removed from the list meanwhile are sent again, unless another drive has a copy.
+- Pairing again by scanning the code, without unpairing in the app first, left older files out of the new backup.
+- Phones that are already paired are recognised once the updated app has made a backup. Double backups from before stay.
+
+**Tested**
+- 9 new server tests (`linux/tests/test_pairing.py`), also inside the Flatpak; the desktop test pairs the same phone twice.
+- A database of the version before, with 200,000 files added: it opens, and unpairing and pairing again keep every entry
+  (with that many files, pairing again takes about 12 seconds).
+- Android 16 emulator against the real server: updating the app, reinstalling it with one photo deleted and one new, then
+  "Unpair" on the PC and scanning again. Each time one phone, one folder, only the new photo sent, the deleted one marked.
+- **Not tested:** real phones, an app signed with another key (Android then gives it another id), work profiles,
+  phones with several users. Videos already replaced by their small copy are covered by a server test only.
+
+**Honest status of text messages** (claude)
+- A text sent from the PC was shown as sent although the phone had no signal. The phone now waits for the mobile network's
+  answer, and the PC shows "Sending…", "Sent", or "Not sent" with the reason and a "Try Again" button.
+- If a text fails while another window is in front, the PC shows a pop-up. If the PC is asleep or gone by then, the phone does.
+- Pressing Send again after the phone's answer got lost no longer sends the text twice.
+- Drafts on the phone are no longer shown as sent messages, and picture messages that failed are marked.
+- Removed the finished task `mirror-errors` (done with the warnings below).
+
+**Tested**
+- 1 new server test. The desktop test sends a text that fails, looks at "Sending…" and "Not sent", and presses "Try Again".
+- Android 16 emulator against the real server: a short and a long text sent, the same request twice (sent once), airplane
+  mode ("Not sent" with the reason), trying again after it, and a text that fails while the PC is asleep or its app is
+  closed (the phone shows a notification).
+- **Not tested:** a phone without signal (the emulator's network takes every text; airplane mode takes the same way
+  through the app), real phones and networks, dual SIM, "Not confirmed" (no answer for 10 minutes), failed picture
+  messages, hiding drafts, the PC's pop-up on a real desktop.
+
+**Warnings when backups stop** (claude)
+- The PC warns (pop-up, banner, "Needs attention" on the Phones and Storage pages, admin page, `homebound status`) when a phone
+  has no complete backup for 7 days, a backup drive is unplugged for a day, no drive can take backups, the drives are
+  almost full, or the mirror drive is full, doesn't take files, or is unplugged for 7 days. Reminder once a week. Not right
+  after the PC starts or wakes up, so coming home from a holiday doesn't cause one.
+- The phone warns by itself after 7 days without a backup, also when it isn't at home, and shows the PC's drive problems.
+- Failed and interrupted backups no longer count as the last complete one.
+- A phone that may not read its files said "Everything is backed up". Now it says that photos and files are left out.
+- "Mirror drive is full" no longer stays in the mirror's status after there is room again.
+
+**Tested**
+- 12 new server tests (`linux/tests/test_alerts.py`), also inside the Flatpak; the window test checks the banner and the list.
+- Android 16 emulator against the real server: a full drive, nine days without the PC (clock moved forward, app reopened),
+  and no access to files each gave the right notification. The first two went away after the next good backup.
+- **Not tested:** real phones, days that really pass (some phone makers stop background jobs), the PC's pop-up on a real
+  desktop, drives that are really unplugged or full.
+
+**Restore from the mirror drive** (claude)
+- Before, a restore failed when the main drive was dead or unplugged, although the mirror drive had every file.
+- The PC now sends another copy (mirror drive first, then any other drive) when the main one can't be used. The phone
+  checks every file; when one is wrong it asks again, and the PC reads its copies completely and repairs the bad one.
+- A drive that fails in the middle of a file no longer stops the restore at the same spot again and again.
+- When the PC's small copy of a video is lost or damaged, the phone takes the 4K original instead.
+- One lost list (messages, calls, contacts, calendar, apps) no longer stops the whole restore, and the phone's activity
+  log says why a file couldn't be restored.
+
+**Tested**
+- 4 new server tests (`linux/tests/test_check.py`): dead drive, missing or damaged main copy, no good copy left, and a drive
+  that fails in the middle of a file.
+- Android 16 emulator against the real server: with the main drive gone, deleted photos came back identical from the
+  mirror drive. With the drive back, a photo with a single flipped bit and a video whose small copy was damaged were
+  restored correctly (the video as its 4K original), and the PC repaired the photo.
+- **Not tested:** real phones, really failing drives, restoring messages, calls, contacts or apps from the mirror drive.
+
+**Backups check themselves** (claude)
+- Before, the phone said "Everything is backed up" although a file had been deleted or damaged on the PC, and the PC
+  offered the small copy of a 4K video although its original was gone.
+- At every backup the PC now looks whether all files of that phone are there. In the background it reads every file
+  once in 30 days and compares its SHA-256: slowly, and never while a phone is backing up. New file: `linux/homebound/check.py`.
+- A bad file is repaired from the mirror drive or a duplicate, otherwise the phone sends it again. A damaged file is
+  moved to `.damaged`, never deleted. The mirror drive's copies are checked too, so a new, empty mirror drive is
+  filled again.
+- A phone only gets the small copy of a video after the PC has read the original back from the drive. This also
+  protects phones that still run an older version of the app.
+- *Storage > Backup check* in the desktop app and on the admin page, with a "Check now" button.
+- Phone app: "Last backup: 0 minutes ago" no longer stands still while the app is open. A file whose content didn't match
+  its remembered checksum is read again at the next backup, instead of failing every time. A fully downloaded small copy from
+  an interrupted run no longer blocks the video swap.
+
+**Tested**
+- 16 new server tests (`linux/tests/test_check.py`), also inside the Flatpak; the window test presses "Check Now".
+- Android 16 emulator against the real server: a deleted photo and one with a single flipped bit were sent again and
+  are identical afterwards. A 4K original that went bad just before the swap: the phone kept its own, sent it again at the
+  next backup, and only then took the small copy.
+- **Not tested:** real phones, really failing drives, how long a check takes on terabytes.
+
+## 1.2.0 (2026-12-23)
+
+By claude.
+
+**Added**
+- Phone link: what KDE Connect is used for, inside this app and over the pairing it already has. Text messages,
+  notifications with replies and buttons, calls, files both ways, clipboard, links, music, battery, the headphones and
+  watches connected to the phone, and "find my phone". Described in `docs/PROTOCOL.md`. Written from scratch; no KDE Connect code is included.
+- Desktop app: a sidebar, the pages Overview, Messages, Notifications and Files, pop-ups for the phone's
+  notifications (can be switched off per app), and dropping files on the window to send them.
+- Phone app: "Send to PC" in Android's share menu.
+
+**Changed**
+- New name: Proto-link. The ids, the `homebound` command, `homebound://` links and the folders on backup drives
+  keep the old name, so existing pairings and backups go on working.
+- The phone also reacts to joining Wi-Fi when automatic backups are off but the phone link is on.
+
+**Tested**
+- 12 new server tests (`linux/tests/test_link.py`).
+- Android 16 emulator against the real server: pairing, connecting by itself, reconnecting after losing Wi-Fi,
+  incoming and outgoing SMS, answering, pressing buttons on and dismissing notifications, an incoming call with
+  silencing (the ringtone comes back afterwards), 30 MB and 20 MB files byte-identical, clipboard and sharing both ways. Texts, answers, files, clipboard and ringing also with
+  the phone locked by a PIN and its screen off.
+- The desktop app on a virtual screen with a stand-in phone (`linux/tests/gui_smoke.sh`, `fake_phone.py`).
 
 ## 1.1.0 (2026-12-10)
 
