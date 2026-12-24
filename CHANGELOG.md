@@ -15,6 +15,13 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 - A phone that may not read its files said "Everything is backed up". Now it says that photos and files are left out.
 - "Mirror drive is full" no longer stays in the mirror's status after there is room again.
 
+**Tested**
+- 12 new server tests (`linux/tests/test_alerts.py`), also inside the Flatpak; the window test checks the banner and the list.
+- Android 16 emulator against the real server: a full drive, nine days without the PC (clock moved forward, app reopened),
+  and no access to files each gave the right notification. The first two went away after the next good backup.
+- **Not tested:** real phones, days that really pass (some phone makers stop background jobs), the PC's pop-up on a real
+  desktop, drives that are really unplugged or full.
+
 **Restore from the mirror drive** (claude)
 - Before, a restore failed when the main drive was dead or unplugged, although the mirror drive had every file.
 - The PC now sends another copy (mirror drive first, then any other drive) when the main one can't be used. The phone
