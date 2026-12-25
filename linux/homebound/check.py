@@ -221,6 +221,16 @@ class Checker(threading.Thread):
             "AND location_id=? AND rel_path=?",
             (now, now, row["device_id"], row["path"], row["sha256"], row["location_id"], row["rel_path"]))
 
+    def find_copy(self, row, full: bool) -> Path | None:
+        """Another copy of a file whose main copy can't be used.  full: read it completely first."""
+        for p in self.copies(row):
+            try:
+                if p.stat().st_size == row["size"] and (not full or sha256_from_disk(p) == row["sha256"]):
+                    return p
+            except OSError:
+                continue
+        return None
+
     def set_aside(self, row) -> None:
         """Move a damaged file out of the way.  It is kept: it may still be partly usable, or it was changed on purpose."""
         try:
@@ -240,11 +250,12 @@ class Checker(threading.Thread):
             pass  # the new copy then gets another name
 
     # ------------------------------------------------------------- repair
-    def _copies(self, row):
-        """Other places on the drives that should hold the same content."""
+    def copies(self, row):
+        """Other places on the drives that should hold the same content, the mirror drive first.  All drives are
+        looked at, not only the current mirror: after a drive died, the mirror may have become a normal drive."""
         core = self.core
         mirror = core.config.get("mirror_location")
-        places = [(mirror, row["rel_path"])] if mirror else []
+        places = [(l["id"], row["rel_path"]) for l in sorted(core.storage.locations(), key=lambda l: l["id"] != mirror)]
         for table in ("files", "versions"):
             places += [(r["location_id"], r["rel_path"]) for r in
                        core.db.query(f"SELECT location_id, rel_path FROM {table} WHERE sha256=? LIMIT 20", (row["sha256"],))]
@@ -262,7 +273,7 @@ class Checker(threading.Thread):
         except StorageError:
             return False
         tmp = final.with_name(f".{row['sha256'][:16]}.homebound-tmp")
-        for src in self._copies(row):
+        for src in self.copies(row):
             try:
                 if src.stat().st_size != row["size"] or (final.exists() and os.path.samefile(src, final)):
                     continue

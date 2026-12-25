@@ -334,6 +334,8 @@ the published app.
   this app directly (APK / F-Droid style), not through Play.
 * Only the phone's swap is destructive, and it only happens after the PC has read the original back from the
   drive and its checksum was right.
+* If a backup drive dies, phones can still restore: the PC then sends the copy on the mirror drive. Nothing has to be
+  switched over. (Without a mirror drive, files on a dead drive are gone.)
 * Backups are checked: at every backup whether all files are still there, and in the background every file is read
   once in 30 days and compared with its checksum. The PC repairs a bad file from the mirror drive or another copy,
   otherwise the phone sends it again. *Storage > Check Now* does it right away; `check_every_days` in

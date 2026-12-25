@@ -89,11 +89,16 @@ Otherwise these calls answer `403 restore_not_allowed`.
 |---|---|
 | `GET /api/v1/restore/sources` | → `{restore_access, sources:[{id, name, model, os, last_backup, this_phone, allowed, categories:{<cat>:{files, bytes, deleted_files, deleted_bytes}}, small_video_bytes}]}`; `categories` is empty for sources that aren't allowed |
 | `GET /api/v1/restore/<source>/manifest?categories=photos,videos&after=<path>&limit=2000&deleted=1` | one page, sorted by path: `{items:[{path, category, size, mtime, sha256, small:{sha256, size, available}\|null}], next: <path>\|null}`; pass `next` as `after` for the following page. `deleted=1` includes files deleted on that phone after they were backed up |
-| `GET /api/v1/restore/<source>/file?path=<phone path>[&small=1]` | the file (or its 1080p copy); supports `Range: bytes=N-`; `404 no_small_copy`, `507` if its drive is unplugged |
+| `GET /api/v1/restore/<source>/file?path=<phone path>[&small=1][&verify=1]` | the file (or its 1080p copy); supports `Range: bytes=N-`; `404 no_small_copy`, `404 file_missing` / `file_damaged` if there is no good copy, `507` if its drive is unplugged and no other drive has it |
 
 `small` describes the PC's 1080p copy of a video. `available: false` means the PC no longer has the
 copy (it was deleted after delivery), but the phone can still use the checksum to recognise that a
 video it already has is that copy.
+
+When the drive that holds a file is not connected, or the file there is missing or known to be damaged, the PC sends the
+copy on the mirror drive (or any other drive) instead. It only compares the size then. If the checksum is wrong, the
+phone asks once more with `verify=1`: the PC now reads its copies completely, repairs the bad one, and only sends one that is
+right. PCs before 1.3 ignore `verify`.
 
 The phone checks every file against `sha256` before moving it into place, and adds it to its local
 index, so the next backup only sends `files/check`.

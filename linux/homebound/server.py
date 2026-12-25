@@ -57,6 +57,10 @@ ROUTES = [
 _COMPILED = [(m, re.compile(p + r"/?$"), h, a) for m, p, h, a in ROUTES]
 
 
+class DriveError(ConnectionError):
+    """Reading a file failed after a part of it was sent: all we can do is to close the connection."""
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = APP_NAME
@@ -171,7 +175,11 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "rb") as f:
             f.seek(start)
             while True:
-                chunk = f.read(1 << 20)
+                try:
+                    chunk = f.read(1 << 20)
+                except OSError as e:  # the drive, not the connection
+                    self.close_connection = True
+                    raise DriveError(str(e)) from None
                 if not chunk:
                     break
                 self.wfile.write(chunk)
@@ -277,7 +285,14 @@ class Handler(BaseHTTPRequestHandler):
         q = self._query()
         if not q.get("path"):
             raise ApiError(400, "bad_request", "path is required")
-        self._send_file(self.core.restore_file(dev, source, q["path"], q.get("small") == "1"))
+        small = q.get("small") == "1"
+        file = self.core.restore_file(dev, source, q["path"], small, verify=q.get("verify") == "1")
+        try:
+            self._send_file(file)
+        except DriveError:
+            if not small:
+                self.core.restore_read_failed(source, q["path"])
+            raise
 
     # ---------------------------------------------------------- phone link
     def _link(self):

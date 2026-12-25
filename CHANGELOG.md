@@ -5,6 +5,23 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Restore from the mirror drive** (claude)
+- Before, a restore failed when the main drive was dead or unplugged, although the mirror drive had every file.
+- The PC now sends another copy (mirror drive first, then any other drive) when the main one can't be used. The phone
+  checks every file; when one is wrong it asks again, and the PC reads its copies completely and repairs the bad one.
+- A drive that fails in the middle of a file no longer stops the restore at the same spot again and again.
+- When the PC's small copy of a video is lost or damaged, the phone takes the 4K original instead.
+- One lost list (messages, calls, contacts, calendar, apps) no longer stops the whole restore, and the phone's activity
+  log says why a file couldn't be restored.
+
+**Tested**
+- 4 new server tests (`linux/tests/test_check.py`): dead drive, missing or damaged main copy, no good copy left, and a drive
+  that fails in the middle of a file.
+- Android 16 emulator against the real server: with the main drive gone, deleted photos came back identical from the
+  mirror drive. With the drive back, a photo with a single flipped bit and a video whose small copy was damaged were
+  restored correctly (the video as its 4K original), and the PC repaired the photo.
+- **Not tested:** real phones, really failing drives, restoring messages, calls, contacts or apps from the mirror drive.
+
 **Backups check themselves** (claude)
 - Before, the phone said "Everything is backed up" although a file had been deleted or damaged on the PC, and the PC
   offered the small copy of a 4K video although its original was gone.
