@@ -19,7 +19,7 @@ don't mark it here. Remove a task in the same pull request that finishes it.
       Protect's prompt, and apps with split APKs were never tried.
 
 - [ ] `link-real-phone`: the phone link on real phones: staying connected for days, battery use, other makers'
-      battery savers, dual SIM, the messages of Samsung phones, music.
+      battery savers, dual SIM, the messages of Samsung phones, music, a text sent without signal.
 - [ ] `link-desktop`: pop-ups, the clipboard and files on a real Wayland desktop.
 
 ## Improvements
@@ -30,9 +30,6 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 - [ ] `gadgetbridge`: watches and bands (steps, heart rate, battery) on the PC. The user's idea. Gadgetbridge is
       AGPL-3.0 and very large: start by reading its exported data next to it, not by merging its code.
 
-- [ ] `mirror-errors`: show when the mirror drive is full or offline. The server knows
-      (`core.mirror.status["last_error"]`), but neither the desktop app nor the admin page shows it, and the
-      text is never cleared.
 - [ ] `app-retry`: an app whose reinstall is cancelled can only be retried by restoring Apps again,
       because its APK is deleted (`AppReinstaller.kt`).
 - [ ] `dead-drive`: after a backup drive died for good, its files exist only on the mirror drive, and nothing copies them to

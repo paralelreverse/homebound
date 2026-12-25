@@ -7,6 +7,7 @@ import base64
 import json
 import struct
 import sys
+import threading
 import time
 import urllib.parse
 import zlib
@@ -66,13 +67,28 @@ def main(uri: str, asked: str) -> None:
     def give(m):
         st, r, _ = phone.call("PUT", f"/api/v1/link/transfers/{m['transfer']}", raw=b"from the phone")
         return {} if st == 200 else {"error": str(r)}
+
+    def send(m):
+        """The first text fails: no signal.  Later ones are sent."""
+        first = not any(x.get("state") for x in MESSAGES)
+        x = {"date": int(time.time() * 1000), "text": m["text"], "sent": True, "state": "sending"}
+        MESSAGES.append(x)
+
+        def answer():
+            time.sleep(2)
+            x.update(state="failed", error="The phone has no signal.") if first else x.update(state="sent")
+            live.event("sms.status", state=x["state"], number=m["number"], name="Ana & Ben", text=m["text"], error=x.get("error", ""))
+            live.event("sms.changed")
+        threading.Thread(target=answer, daemon=True).start()
+        return {"thread": 1}
     live.answers.update({
+        "sms.send": send,
         "sms.threads": lambda m: {"threads": THREADS},
         "sms.messages": lambda m: {"messages": MESSAGES if m["thread"] == 1 else MESSAGES[:1], "more": m["thread"] == 1 and "before" not in m},
         "contacts": lambda m: {"contacts": [{"name": "Ana & Ben", "number": "+15550101"}, {"name": "Dentist", "number": "+15550103"}]},
         "files.list": lambda m: {"entries": folder(m["path"])},
         "files.get": give,
-        **{k: (lambda m: {}) for k in ("sms.send", "ring", "clipboard", "media", "call.silence", "notification.reply",
+        **{k: (lambda m: {}) for k in ("ring", "clipboard", "media", "call.silence", "notification.reply",
                                        "notification.action", "notification.dismiss")},
     })
     live.event("info", features={k: True for k in ("notifications", "messages", "calls", "files", "media", "devices", "clipboard", "ring")})

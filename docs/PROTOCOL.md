@@ -123,9 +123,9 @@ Messages from the PC have a `type`, and an `id` when an answer is expected. The 
 
 | PC → phone | Fields | Answer |
 |---|---|---|
-| `sms.threads` | | `threads: [{id, number, name, date, text, sent, unread}]` |
-| `sms.messages` | `thread`, `before?` (date) | `messages: [{date, text, sent, failed}]` oldest first, `more` |
-| `sms.send` | `number`, `text` | |
+| `sms.threads` | | `threads: [{id, number, name, date, text, sent, state, unread}]` |
+| `sms.messages` | `thread`, `before?` (date) | `messages: [{date, text, sent, state, error, failed, mms}]` oldest first, `more`. `state`: empty (received), `sending`, `sent`, `failed` or `unconfirmed` (the mobile network never answered); `error`: why, for the user. Phones before 1.3 only have `failed` |
+| `sms.send` | `number`, `text`, `key` | `thread`, as soon as Android has the text. The result comes later as `sms.status`. The same `key` again doesn't send again |
 | `contacts` | | `contacts: [{name, number}]` |
 | `files.list` | `path` (empty: the storages) | `entries: [{name, path, dir, size, time}]` |
 | `files.get` | `path`, `transfer` | after the upload |
@@ -146,6 +146,7 @@ Messages from the PC have a `type`, and an `id` when an answer is expected. The 
 | `call` | `state`: ringing, talking, idle; `number`, `name`, `missed` |
 | `media` | `players: [{id, app, title, artist, playing}]` |
 | `sms.changed` | |
+| `sms.status` | the mobile network's answer to a text sent from the PC: `state` (`sent`, `failed`), `number`, `name`, `text`, `error`. "Sent" means that the network took it, not that it was received |
 | `clipboard`, `share` | `text` |
 
 Dates are milliseconds. Each feature can be switched off on the phone, which then refuses it. The PC keeps

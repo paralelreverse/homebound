@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import secrets
 import threading
+import time
 from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
@@ -247,6 +249,7 @@ class MessagesPage(LinkPage):
         self.current: dict | None = None     # {"id": thread or None, "number", "name"}
         self.oldest = None
         self.contacts: list[dict] | None = None
+        self.sending: tuple | None = None    # (number, text, key, time) of a text the phone hasn't confirmed to have
 
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.list.connect("row-activated", lambda _l, row: self.open(row.thread))
@@ -306,7 +309,8 @@ class MessagesPage(LinkPage):
                              hexpand=True, ellipsize=Pango.EllipsizeMode.END))
             top.append(label(when(t["date"] / 1000), "caption", "dim-label"))
             box.append(top)
-            box.append(label(("You: " if t.get("sent") else "") + " ".join(t["text"].split()), "caption", "dim-label",
+            you = {"failed": "Not sent: ", "unconfirmed": "Not confirmed: ", "sending": "Sending: "}.get(t.get("state"), "You: " if t.get("sent") else "")
+            box.append(label(you + " ".join(t["text"].split()), "caption", "dim-label",
                              xalign=0, ellipsize=Pango.EllipsizeMode.END))
             row.set_child(box)
             self.list.append(row)
@@ -370,7 +374,19 @@ class MessagesPage(LinkPage):
                      max_width_chars=46, halign=side)
         text.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         box.append(text)
-        box.append(label(("Not sent · " if m.get("failed") else "") + when(m["date"] / 1000), "caption", "dim-label", halign=side))
+        # Phones before 1.3 only know "failed".
+        state, date = m.get("state") or ("failed" if m.get("failed") else ""), when(m["date"] / 1000)
+        if state not in ("failed", "unconfirmed"):
+            before = {"sending": "Sending… · ", "sent": "Sent · "}.get(state, "") if m["sent"] else ""
+            box.append(label(before + date, "caption", "dim-label", halign=side))
+            return box
+        why = m.get("error") or "Check it on the phone."
+        box.append(label(f"{'Not sent' if state == 'failed' else 'Not confirmed'} · {date}\n{why}", "caption",
+                         "error" if state == "failed" else "warning", wrap=True, max_width_chars=46, xalign=1, halign=side))
+        if not m.get("mms") and self.current and self.current["number"]:
+            again = Gtk.Button(label="Try Again", halign=side, css_classes=["flat", "caption"])
+            again.connect("clicked", lambda b: (b.set_sensitive(False), self._send_text(m["text"], lambda _e: b.set_sensitive(True))))
+            box.append(again)
         return box
 
     def _send(self):
@@ -384,7 +400,23 @@ class MessagesPage(LinkPage):
             self.entry.grab_focus()
             if not error:
                 self.entry.set_text("")
-        self.win.ask("sms.send", None, done, number=self.current["number"], text=text)
+        self._send_text(text, done)
+
+    def _send_text(self, text: str, on_done=None):
+        """The phone answers at once that it has the text.  Whether it was sent shows in the conversation."""
+        talk = self.current
+        # When that answer got lost, sending the same text again must not make the phone send it twice.
+        # Much later, the same words are a new text.
+        if not self.sending or self.sending[:2] != (talk["number"], text) or time.monotonic() - self.sending[3] > 600:
+            self.sending = (talk["number"], text, secrets.token_hex(8), time.monotonic())
+
+        def on(r):
+            self.sending = None
+            if talk["id"] is None and r.get("thread", -1) >= 0:
+                talk["id"] = r["thread"]     # a new conversation
+            if self.current is talk:
+                self._load_messages()
+        self.win.ask("sms.send", on, on_done, number=talk["number"], text=text, key=self.sending[2])
 
     def _new(self):
         def show(r=None):

@@ -271,6 +271,10 @@ class LinkManager:
     def _on_sms_changed(self, s: Session, e: dict):
         self._emit("sms.changed", s.device_id)
 
+    def _on_sms_status(self, s: Session, e: dict):
+        """The mobile network's answer to a text that was sent from here."""
+        self._emit("sms.status", s.device_id, {k: str(e.get(k) or "")[:300] for k in ("state", "number", "name", "text", "error")})
+
     def _on_call(self, s: Session, e: dict):
         state = str(e.get("state"))
         s.call = None if state == "idle" else {"state": state, "name": str(e.get("name") or "")[:100],

@@ -104,6 +104,9 @@
         </receiver>
 
         <!-- Phone link -->
+        <receiver
+            android:name=".link.SmsSentReceiver"
+            android:exported="false" />
         <service
             android:name=".link.LinkService"
             android:exported="false"
