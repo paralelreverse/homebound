@@ -5,6 +5,8 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+## 1.4.0 (2026-12-25)
+
 **Uploads go on at once after Wi-Fi was lost** (claude)
 - When Wi-Fi dropped during an upload, the PC waited up to 5 minutes for the dead connection and refused the phone's next try
   ("upload in progress on another connection"). Now the phone's newest connection counts, and the old one is ended. Only the PC changed.

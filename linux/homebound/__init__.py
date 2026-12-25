@@ -2,7 +2,7 @@
 
 APP_ID = "io.github.homebound.Homebound"
 APP_NAME = "Proto-link"
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 PROTOCOL_VERSION = 1
 
 # Where new versions are published (see updates.py). Keep in step with the phone app's NewVersion.kt.

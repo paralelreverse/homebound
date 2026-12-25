@@ -68,7 +68,7 @@ Files that git ignores aren't copied. For Android builds, copy `android/local.pr
 | Server, CLI, admin page | `linux/homebound/` | `cd linux && python -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py tests/test_browse.py tests/test_updates.py tests/test_crypt.py` (needs `ffmpeg`, otherwise the video test is skipped) |
 | Desktop app | `linux/homebound/gui/` | needs Linux with GTK 4 and libadwaita |
 | Android app | `android/` | `cd android && ./gradlew assembleDebug` (JDK 17 or newer, Android SDK) |
-| TrueNAS / Docker | `truenas/` | `docker build -t homebound:1.3.1 -f truenas/Dockerfile .` |
+| TrueNAS / Docker | `truenas/` | `docker build -t homebound:1.4.0 -f truenas/Dockerfile .` |
 
 * The phone and the server share one protocol. If you change it, change **both sides** and
   `docs/PROTOCOL.md` in the same branch.

@@ -45,6 +45,11 @@
     <category>Archiving</category>
   </categories>
   <releases>
+    <release version="1.4.0" date="2026-12-25">
+      <description>
+        <p>Encrypted backup drives, pictures in messages, looking through a backup and getting back single files, and a note when a new version is out. Uploads go on at once after Wi-Fi was lost, and restoring the calendar was fixed.</p>
+      </description>
+    </release>
     <release version="1.3.1" date="2026-12-24">
       <description>
         <p>Fixes restoring messages and photos to a phone.</p>
