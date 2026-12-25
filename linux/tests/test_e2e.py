@@ -5,6 +5,7 @@
 Needs ffmpeg + ffprobe on PATH for the video test (skipped otherwise).
 """
 
+import contextlib
 import hashlib
 import http.client
 import json
@@ -96,6 +97,21 @@ class PhoneClient:
         return r, sha
 
 
+def lost_connection(phone, path, category, data: bytes, sent: int):
+    """Starts an upload and goes silent after `sent` bytes, as when Wi-Fi drops: the PC isn't told.
+    Returns the announcement, the upload's id and the connection, which has to stay referenced."""
+    announce = {"path": path, "category": category, "size": len(data), "mtime": 1, "sha256": hashlib.sha256(data).hexdigest()}
+    uid = phone.call("POST", "/api/v1/uploads", announce)[1]["id"]
+    c = phone.conn()
+    c.putrequest("PUT", f"/api/v1/uploads/{uid}")
+    for k, v in (("Authorization", phone.auth), ("X-Upload-Offset", "0"), ("Content-Length", str(len(data)))):
+        c.putheader(k, v)
+    c.endheaders()
+    c.send(data[:sent])
+    time.sleep(0.5)  # it has arrived
+    return announce, uid, c
+
+
 class EndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -169,6 +185,47 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(st, 200)
         dev = [d for d in self.core.list_devices() if d["id"] == self.device_id][0]
         self.assertIsNotNone(dev["last_backup_finished"])
+
+    @unittest.skipIf(os.name == "nt", "Windows doesn't wake a thread that waits for data")
+    def test_02_upload_goes_on_after_a_lost_connection(self):
+        sent = (2 << 20) + 12_345
+        for how in ("create", "status", "data"):
+            with self.subTest(how):
+                path, data = f"primary/DCIM/lost {how}.jpg", os.urandom(5 << 20)
+                announce, uid, old = lost_connection(self.phone, path, "photos", data, sent)
+                at, started = 0, time.time()
+                if how == "create":  # the next backup
+                    at = self.phone.call("POST", "/api/v1/uploads", announce)[1]["offset"]
+                elif how == "status":  # the same backup tries again
+                    at = self.phone.call("GET", f"/api/v1/uploads/{uid}")[1]["offset"]
+                else:  # sends without asking: is told where to go on
+                    st, r, _ = self.phone.call("PUT", f"/api/v1/uploads/{uid}", raw=b"xx", headers={"X-Upload-Offset": "1"})
+                    self.assertEqual((st, r["error"]), (409, "offset_mismatch"))
+                    at = r["offset"]
+                self.assertIn(at, range(sent - (1 << 20), sent + 1))  # at most 1 MB is sent again
+                with contextlib.suppress(OSError):  # the old connection wakes up: too late
+                    old.send(b"old" * 1000)
+                st, r, _ = self.phone.call("PUT", f"/api/v1/uploads/{uid}", raw=data[at:], headers={"X-Upload-Offset": str(at)})
+                self.assertEqual((st, r), (200, {"offset": len(data)}))
+                self.assertEqual(self.phone.call("POST", f"/api/v1/uploads/{uid}/complete", {})[0], 200)
+                self.assertLess(time.time() - started, 5)
+                row = self.core.db.one("SELECT * FROM files WHERE path=?", (path,))
+                self.assertEqual((self.hdd1 / row["rel_path"]).read_bytes(), data)
+                self.assertFalse(self.core._receiving)
+                old.close()
+
+    def test_02_another_phone_cannot_end_an_upload(self):
+        data = os.urandom(3 << 20)
+        _, uid, old = lost_connection(self.phone, "primary/DCIM/mine.jpg", "photos", data, 1 << 20)
+        other = self.pair_phone("Other")
+        other = other[0] if isinstance(other, tuple) else other
+        for method in ("GET", "PUT"):
+            self.assertEqual(other.call(method, f"/api/v1/uploads/{uid}", headers={"X-Upload-Offset": "0"})[0], 404)
+        old.send(data[1 << 20:])  # still goes on
+        r = old.getresponse()
+        self.assertEqual((r.status, json.loads(r.read())), (200, {"offset": len(data)}))
+        self.assertEqual(self.phone.call("POST", f"/api/v1/uploads/{uid}/complete", {})[0], 200)
+        old.close()
 
     def test_03_versions_and_snapshots(self):
         p = "primary/Documents/notes.txt"

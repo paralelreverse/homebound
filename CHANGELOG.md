@@ -5,6 +5,10 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Uploads go on at once after Wi-Fi was lost** (claude)
+- When Wi-Fi dropped during an upload, the PC waited up to 5 minutes for the dead connection and refused the phone's next try
+  ("upload in progress on another connection"). Now the phone's newest connection counts, and the old one is ended. Only the PC changed.
+
 **Encrypted backups** (claude)
 - *Storage → Encrypt backups* (also on the admin page, and `homebound encryption on`): the backup drives then show neither the files nor
   their names. What is already backed up is converted in the background, on the mirror drive too, and back again when it is turned off.

@@ -251,24 +251,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_upload_status(self, dev, uid):
         up = self.core.get_upload(dev, uid)
+        self.core.take_over_upload(uid)  # a phone that asks isn't sending (any more)
         part = self.core.upload_part_path(up)
         self._json({"id": uid, "offset": self.core.upload_size(up, part), "size": up["size"]})
 
     def h_upload_data(self, dev, uid):
-        up = self.core.get_upload(dev, uid)
+        self.core.get_upload(dev, uid)
         try:
             offset = int(self.headers.get("X-Upload-Offset", "0"))
             length = int(self.headers["Content-Length"])
         except (TypeError, ValueError, KeyError):
             raise ApiError(400, "bad_request", "X-Upload-Offset and Content-Length are required") from None
-        lock = self.core.upload_lock(uid)
-        if not lock.acquire(blocking=False):
-            raise ApiError(409, "busy", "upload in progress on another connection")
-        try:
+        with self.core.receiving_upload(uid, self.connection):
+            up = self.core.get_upload(dev, uid)  # it may have been completed in the meantime
             new_size = self.core.write_upload(dev, up, offset, length, self._counted())
             self._body_read = True
-        finally:
-            lock.release()
         self._json({"offset": new_size})
 
     def h_upload_complete(self, dev, uid):

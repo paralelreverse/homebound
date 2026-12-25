@@ -271,6 +271,18 @@ class NewFiles(Server, unittest.TestCase):
         self.assertEqual(self.phone.call("POST", f"/api/v1/uploads/{up['id']}/complete", {})[0], 200)
         self.assertEqual(self.restore(path), (200, data))
 
+    @unittest.skipIf(os.name == "nt", "Windows doesn't wake a thread that waits for data")
+    def test_02_lost_connection(self):
+        path, data, sent = self.name(), os.urandom(7 * CHUNK + 7), 5 * CHUNK + 99
+        announce, uid, old = test_e2e.lost_connection(self.phone, path, "photos", data, sent)
+        at = self.phone.call("POST", "/api/v1/uploads", announce)[1]["offset"]
+        self.assertIn(at, range(sent - (1 << 20), sent + 1))
+        self.assertGreater(at, 0)
+        self.phone.call("PUT", f"/api/v1/uploads/{uid}", raw=data[at:], headers={"X-Upload-Offset": str(at)})
+        self.assertEqual(self.phone.call("POST", f"/api/v1/uploads/{uid}/complete", {})[0], 200)
+        self.assertEqual(self.restore(path), (200, data))
+        old.close()
+
     def test_03_wrong_content_is_refused(self):
         path, data = self.name(), os.urandom(CHUNK)
         up = self.phone.call("POST", "/api/v1/uploads", {"path": path, "category": "photos", "size": len(data), "mtime": 1,

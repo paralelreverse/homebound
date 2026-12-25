@@ -13,6 +13,7 @@ import socket
 import threading
 import time
 import urllib.parse
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import APP_NAME, CATEGORIES, PROTOCOL_VERSION, SNAPSHOT_CATEGORIES, VERSION
@@ -92,6 +93,7 @@ class HomeboundCore:
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
         self._upload_locks: dict[str, threading.Lock] = {}
+        self._receiving: dict[str, socket.socket] = {}  # upload id -> the connection that is sending it
         self._device_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._hashers: dict[str, tuple] = {}   # upload id -> (sha256 object, bytes hashed)
@@ -559,6 +561,7 @@ class HomeboundCore:
         if existing:
             try:
                 part = self.storage.abs_path(existing["location_id"], existing["rel_part"])
+                self.take_over_upload(existing["id"])
                 return {"id": existing["id"], "offset": self.upload_size(existing, part)}
             except StorageError:
                 self._drop_upload(existing)
@@ -610,6 +613,40 @@ class HomeboundCore:
 
     def upload_lock(self, uid: str) -> threading.Lock:
         return self._lock_for(self._upload_locks, uid)
+
+    @contextmanager
+    def receiving_upload(self, uid: str, connection: socket.socket):
+        """The newest connection may send an upload; an older one is ended."""
+        lock = self.upload_lock(uid)
+        if not lock.acquire(blocking=False):
+            self.take_over_upload(uid)
+            if not lock.acquire(blocking=False):
+                raise ApiError(409, "busy", "upload in progress on another connection")
+        with self._locks_guard:
+            self._receiving[uid] = connection
+        try:
+            yield
+        finally:
+            with self._locks_guard:
+                self._receiving.pop(uid, None)
+            lock.release()
+
+    def take_over_upload(self, uid: str, wait: float = 15) -> None:
+        """Ends the connection that is sending this upload.  When Wi-Fi drops without a goodbye, it would look alive for
+        minutes, and the phone couldn't go on over a new one.  What was written is kept; at most 1 MB is sent again."""
+        with self._locks_guard:
+            old = self._receiving.get(uid)
+            if old is None:
+                return  # nobody is sending.  (The upload may be locked because it is being completed.)
+            try:
+                # Not old.shutdown(): for TLS, that would let the other thread read encrypted bytes as content.
+                # (Windows doesn't wake the other thread; there the phone still has to wait.)
+                socket.socket.shutdown(old, socket.SHUT_RDWR)
+            except OSError:
+                pass  # closed already
+        lock = self.upload_lock(uid)
+        if lock.acquire(timeout=wait):  # the last bytes are written
+            lock.release()
 
     def write_upload(self, dev: dict, up: dict, offset: int, length: int, stream) -> int:
         """Append `length` bytes from `stream` at `offset`.  Returns the new size.
