@@ -636,6 +636,7 @@ class PictureDialog(Adw.Dialog):
                                 alternative_text="Picture", margin_start=12, margin_end=12, margin_bottom=12)
         self.save = Gtk.Button(label="Save", tooltip_text="Save it in Downloads")
         self.save.connect("clicked", lambda *_: self._save())
+        self.saving = False                  # not a disabled button: that loses the focus, and Escape with it
         header = Adw.HeaderBar()
         header.pack_start(self.save)
         view = Adw.ToolbarView()
@@ -643,6 +644,7 @@ class PictureDialog(Adw.Dialog):
         self.toasts = Adw.ToastOverlay(child=self.view)
         view.set_content(self.toasts)
         self.set_child(view)
+        self.set_focus(self.save)
 
         def on(r):
             large = texture(r.get("jpeg", ""))
@@ -651,7 +653,9 @@ class PictureDialog(Adw.Dialog):
         win.run(lambda: win.core.link.request(self.device, "sms.picture", picture=picture["id"], size=1600), on, quiet=True)
 
     def _save(self):
-        self.save.set_sensitive(False)
+        if self.saving:
+            return
+        self.saving = True
         kind = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/svg+xml": "svg"}.get(
             self.picture["type"], "".join(c for c in self.picture["type"].rsplit("/", 1)[-1] if c.isalnum())[:8] or "jpg")
         name = time.strftime("Picture %Y-%m-%d %H.%M.", time.localtime(self.date / 1000)) + kind
@@ -662,7 +666,7 @@ class PictureDialog(Adw.Dialog):
             self.toasts.add_toast(toast)
 
         def done(error):
-            self.save.set_sensitive(True)
+            self.saving = False
             if error:
                 self.toasts.add_toast(Adw.Toast(use_markup=False, title=error, timeout=4))
         self.win.run(lambda: self.win.core.link.fetch_picture(self.device, self.picture["id"], name), on, done, quiet=True)
