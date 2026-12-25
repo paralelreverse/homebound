@@ -127,15 +127,16 @@ start; sleep 5; page storage; shot 12-warning-banner; page phones; sleep 1; shot
 app status > "$OUT/status.txt"
 grep -q "for 9 days" "$OUT/status.txt" || { cat "$OUT/status.txt"; fail "no warning about a phone that stopped backing up"; }
 grep -q "Proto-link 99.1.0 is out" "$OUT/status.txt" || { cat "$OUT/status.txt"; fail "a new version isn't mentioned"; }
-# there is no browser here: the app must say so and keep the banner
+# this machine has neither a browser nor the desktop service that opens links: the banner must stay
 gapplication action $APP new-version; sleep 2; shot 15-no-browser
 python3 -c 'import json, sqlite3, sys; v = json.loads(sqlite3.connect(sys.argv[1]).execute("SELECT value FROM meta WHERE key=?", ("updates",)).fetchone()[0]); sys.exit("seen" in v or v["newest"] != "99.1.0")' "$DB" \
     || fail "the banner went away although no page was opened"
 stop
 
-# The three exceptions are missing services of the test machine, not of the app.
+# The exceptions are missing services of the test machine, not of the app. Without the service that opens links,
+# GTK 4.22 also trips over its own error message (gtk_openuri_portal..., g_task_return_error, GTask gtk_uri_launcher_launch).
 if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|Gtk-WARNING|Adwaita-WARNING|from markup|refresh failed' "$OUT/gui.log" \
-        | grep -vE 'accessibility bus|portal monitor|OpenURI portal'; then
+        | grep -vE 'accessibility bus|portal monitor|OpenURI portal|gtk_openuri_portal_open_uri_finish|g_task_return_error: assertion|GTask gtk_uri_launcher_launch'; then
     cat "$OUT/gui.log"; exit 1
 fi
 echo "GUI smoke test passed"
