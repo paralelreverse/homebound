@@ -184,7 +184,7 @@ object Texts {
                 .putFrom(if (all != null) all.size > 1 else groupOf(ctx, c.getLong(1), sent = false) != null) { mmsPeople(ctx, c.getLong(1)).first }
         }
         for (o in waiting.values) if (o.state != Outgoing.SENT && before == Long.MAX_VALUE && o.date >= oldest)
-            list += JSONObject().put("date", o.date).putContent(o.text, listOf(Picture("out:${o.key}", "image/jpeg")))
+            list += JSONObject().put("date", o.date).putContent(o.text, listOf(Picture("out:${o.key}", runCatching { Outgoing.picture(ctx, o.key) }.getOrNull().let { if (it != null && Pictures.isGif(it)) "image/gif" else "image/jpeg" })))
                 .putState(o.shown, o.shownError).put("mms", true).put("key", o.key)
         list.sortByDescending { it.getLong("date") }
         return JSONObject().put("messages", JSONArray(list.take(PAGE).reversed())).put("more", list.size >= PAGE)
