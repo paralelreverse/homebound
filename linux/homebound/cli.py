@@ -122,6 +122,8 @@ def cmd_set_password(core, args) -> int:
 def cmd_status(core, args) -> int:
     print(f"{APP_NAME} {VERSION} - server '{core.config.get('server_name')}' port {core.config.get('port')}")
     print(f"Certificate fingerprint: {core.fingerprint}\n")
+    if core.updates.available():
+        print(f"{APP_NAME} {core.updates.available()} is out: {core.updates.page()}\n")
     alerts = core.alerts.last_known()
     if alerts:
         print("Needs attention:")

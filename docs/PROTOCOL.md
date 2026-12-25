@@ -41,7 +41,7 @@ All other calls send `Authorization: Bearer <device_id>.<device_key>`.
 | Call | Purpose |
 |---|---|
 | `GET /api/v1/hello` | identity check (no auth) |
-| `POST /api/v1/session/start {replace_videos, manual, phone_id}` | starts a run; tells the PC whether to make phone-sized video copies and whether the user pressed "Back up now". `phone_id` as in [Pairing](#pairing), for phones paired before 1.3. The answer has `warnings: [{id, title, text}]` (problems with the PC's drives, which the phone shows to the user) and `warn_after_days` (after how many days without a backup the phone warns, 0 = never); both are missing from PCs before 1.3 |
+| `POST /api/v1/session/start {replace_videos, manual, phone_id}` | starts a run; tells the PC whether to make phone-sized video copies and whether the user pressed "Back up now". `phone_id` as in [Pairing](#pairing), for phones paired before 1.3. The answer has `warnings: [{id, title, text}]` (problems with the PC's drives, which the phone shows to the user) and `warn_after_days` (after how many days without a backup the phone warns, 0 = never); both are missing from PCs before 1.3. `latest_version` is the newest version of Proto-link that the PC knows of, at least its own; the phone tells the user if that is newer than itself (missing from PCs up to 1.3.1) |
 | `POST /api/v1/files/check {files:[{path, sha256, size, category}]}` | → `{results:[{path, status: have/need/invalid}]}` (≤ 2000 per call) |
 | `POST /api/v1/uploads {path, category, size, mtime, sha256}` | → `{id, offset}`; an unfinished upload of the same file resumes |
 | `PUT /api/v1/uploads/<id>` + `X-Upload-Offset` | append bytes; wrong offset → `409 {offset}` |

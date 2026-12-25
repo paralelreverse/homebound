@@ -5,6 +5,10 @@ APP_NAME = "Proto-link"
 VERSION = "1.3.1"
 PROTOCOL_VERSION = 1
 
+# Where new versions are published (see updates.py). Keep in step with the phone app's NewVersion.kt.
+RELEASES_PAGE = "https://github.com/paralelreverse/homebound/releases"
+RELEASES_API = "https://api.github.com/repos/paralelreverse/homebound/releases?per_page=10"
+
 # Shown before first use and accepted by the user. Keep in step with the phone app's AlphaNotice.kt.
 ALPHA_TITLE = "Proto-link is in its alpha stage"
 ALPHA_TEXT = (

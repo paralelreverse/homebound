@@ -24,6 +24,7 @@ from .db import Database, EventLog
 from .link import LinkManager, unique_path
 from .storage import Mirror, Storage, StorageError, device_relative_path, phone_path_parts, safe_component
 from .transcode import Transcoder, sha256_file
+from .updates import Updates
 
 PAIRING_TTL = 600  # seconds a pairing QR code stays valid
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -79,6 +80,7 @@ class HomeboundCore:
         self.checker = Checker(self)
         self.alerts = Alerts(self)
         self.config.listeners.append(lambda *_: setattr(self.alerts, "due", True))
+        self.updates = Updates(self)
         self.link = LinkManager(self)
         self.server_state = {"running": False, "error": "", "port": None}
         self._servers: list = []
@@ -161,6 +163,8 @@ class HomeboundCore:
                     self.alerts.look()
                 except Exception as e:  # noqa: BLE001 - housekeeping must go on
                     print("looking for problems failed:", e)
+            if n % 12 == 1 and self.link.enabled:  # not before the alpha notice was accepted
+                self.updates.look()
             if n % 720 == 1:  # hourly
                 now = time.time()
                 self.db.execute("DELETE FROM pairing_tokens WHERE expires < ?", (now,))
@@ -334,6 +338,7 @@ class HomeboundCore:
                         else "Phone came home - backup started", device_id=dev["id"])
         locs = self.storage.all_status()
         return {"server": self.hello(), "warnings": self.alerts.for_phones(), "warn_after_days": self.alerts.days(),
+                "latest_version": self.updates.for_phones(),
                 "locations_online": sum(1 for l in locs if l["online"]),
                 "locations": len(locs), "last_backup": dev.get("last_backup_finished"),
                 "transcode_enabled": bool(self.config.transcode().get("enabled"))}

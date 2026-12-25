@@ -5,6 +5,19 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**New versions** (claude)
+- The PC asks GitHub once a day whether a newer version is out and tells the user once: pop-up and banner in the desktop app,
+  the admin page, `homebound status`, and the phone (told by the PC at a backup; the phone doesn't ask GitHub itself).
+- Only a link: nothing is downloaded or installed by itself. A switch turns the check off.
+
+**Tested** (new versions)
+- Server tests with a stand-in for GitHub: told once, also after a restart; half-published releases, errors and nonsense answers are
+  ignored; the request holds only the app's name. One real question to GitHub found 1.3.1.
+- Android 16 emulator: notification and card appear once the PC knows a newer version, both open the page, and they are gone after an
+  update. The admin page in a browser: notice, link, switch.
+- The Flatpak on GitHub: banner, button, `homebound status`, and that the banner stays when the page can't be opened.
+- **Not tested:** on a real Linux desktop: the pop-up, opening the page, and the message when there is no browser.
+
 **Look through a backup and get back single files** (claude)
 - Phone: "Choose single files…" when restoring: folders, search, small pictures, and a filter for what was deleted from the phone.
 - Desktop app: a folder button next to each phone opens its backup. Save a copy in Downloads or put a file back on the phone.

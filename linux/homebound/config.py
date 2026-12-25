@@ -60,6 +60,8 @@ DEFAULTS: dict = {
     "check_every_days": 30,
     # warn when a phone has no complete backup, or the mirror drive isn't connected, for this many days (0 = never)
     "warn_after_days": 7,
+    # ask GitHub once a day whether a newer version is out (nothing about you is sent)
+    "check_updates": True,
     "run_in_background": True,
     # the user accepted the alpha notice (desktop app or admin page)
     "alpha_accepted": False,

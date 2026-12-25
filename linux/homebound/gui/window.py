@@ -9,7 +9,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from .. import ALPHA_SHORT, APP_NAME, CATEGORIES
+from .. import ALPHA_SHORT, APP_NAME, CATEGORIES, VERSION
 from ..link import LinkError
 from ..storage import StorageError
 from . import background
@@ -213,6 +213,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.alert_banner = Adw.Banner(use_markup=False, button_label="Show")
         self.alert_banner.connect("button-clicked", lambda *_: self._show_alert())
         view.add_top_bar(self.alert_banner)
+        self.version_banner = Adw.Banner(use_markup=False, button_label="See What's New", action_name="app.new-version")
+        view.add_top_bar(self.version_banner)
         self.toasts.set_child(self.stack)
         view.set_content(self.toasts)
         self.content = Adw.NavigationPage(child=view, title=APP_NAME)
@@ -272,6 +274,9 @@ class MainWindow(Adw.ApplicationWindow):
             more = f" (and {len(alerts) - 1} more)" if len(alerts) > 1 else ""
             self.alert_banner.set_title(alerts[0]["title"] + more)
         self.alert_banner.set_revealed(bool(alerts))
+        if self.core.updates.unseen():
+            self.version_banner.set_title(f"{APP_NAME} {self.core.updates.available()} is out")
+        self.version_banner.set_revealed(self.core.updates.unseen())
 
     def _show_alert(self):
         alerts = self.core.alerts.current()
@@ -531,6 +536,13 @@ class PhonesPage(Adw.PreferencesPage):
         warn.connect("notify::value", lambda r, _p: self.core.config.update(
             lambda d: d.__setitem__("warn_after_days", int(r.get_value()))))
         pc.add(warn)
+        self.version_row = Adw.SwitchRow(title="Tell me about new versions")
+        self.version_row.set_active(self.core.updates.enabled())
+        self.version_row.connect("notify::active", lambda r, _p: self.core.config.update(
+            lambda d: d.__setitem__("check_updates", r.get_active())))
+        self.get_it = Gtk.Button(label="Download", valign=Gtk.Align.CENTER, action_name="app.new-version")
+        self.version_row.add_suffix(self.get_it)
+        pc.add(self.version_row)
         pc.add(action_row("Firewall", f"If phones can't find this PC, allow TCP port {self.core.config.get('port')} "
                                       f"and UDP port {self.core.config.get('discovery_port')} "
                                       "(e.g. “sudo ufw allow 47800/tcp && sudo ufw allow 47801/udp”).",
@@ -571,6 +583,11 @@ class PhonesPage(Adw.PreferencesPage):
                 self.rows[d["id"]] = row
                 out.append(row)
             return out
+
+        new = self.core.updates.available()
+        self.version_row.set_subtitle(f"{APP_NAME} {new} is out. This is {VERSION}." if new else
+                                      f"Asks GitHub once a day. Nothing about you is sent. This is {VERSION}.")
+        self.get_it.set_visible(bool(new))
 
         self.section.rebuild(tuple((d["id"], d["name"], d.get("restore_access"), d["recognisable"]) for d in devices), make)
         for d in devices:

@@ -53,6 +53,7 @@ class HomeboundApp(Adw.Application):
         self.core = HomeboundCore()
         self.core.events.listeners.append(self._on_event_thread)
         self.core.alerts.listeners.append(lambda alert, on: GLib.idle_add(self._on_alert, alert, on))
+        self.core.updates.listeners.append(lambda version: GLib.idle_add(self._on_new_version, version))
         self.core.link.listeners.append(lambda *a: GLib.idle_add(self._on_link, *a))
         self.core.link.enabled = bool(self.core.config.get("alpha_accepted"))
         downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
@@ -62,6 +63,7 @@ class HomeboundApp(Adw.Application):
         for name, cb, accels in (("quit", self._quit, ["<primary>q"]),
                                  ("about", self._about, []),
                                  ("pair", lambda *a: self._show(pair=True), []),
+                                 ("new-version", lambda *a: self.open_new_version(), []),
                                  ("backup", lambda *a: (self._show(), self.window.open_backup()), [])):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", cb)
@@ -169,6 +171,30 @@ class HomeboundApp(Adw.Application):
         else:
             self.withdraw_notification(f"alert:{alert['id']}")
         return False
+
+    def _on_new_version(self, version):
+        n = Gio.Notification.new(f"{APP_NAME} {version} is out")
+        n.set_body("Click to see what is new and to download it.")
+        n.set_default_action("app.new-version")
+        self.send_notification("new-version", n)
+        return False
+
+    def open_new_version(self):
+        page = self.core.updates.page()
+
+        def opened(launcher, result):
+            try:
+                launcher.launch_finish(result)
+            except GLib.Error as e:
+                if not e.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+                    self._show()
+                    self.window.toast("The browser didn't open", "Copy Address", lambda: self.window.get_clipboard().set(page))
+                return
+            self.core.updates.seen()  # the banner goes; the button on the Phones page stays
+            self.withdraw_notification("new-version")
+            if self.window:
+                self.window.refresh()
+        Gtk.UriLauncher.new(page).launch(self.window, None, opened)
 
     # ------------------------------------------------------------ phone link
     def _on_link(self, kind, device_id, data):

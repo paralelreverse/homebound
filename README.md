@@ -197,7 +197,7 @@ On TrueNAS or Docker, see [truenas/README.md](truenas/README.md).
 
 ```sh
 cd linux
-python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py tests/test_browse.py -v
+python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py tests/test_browse.py tests/test_updates.py -v
 ```
 
 The end-to-end test starts the real HTTPS server and acts like a phone. It covers pairing (one-time
@@ -329,6 +329,14 @@ are kept.
 | Calendar | import the `.ics` file in your calendar app |
 | SMS/MMS and call log | the XML files use the layout of the "SMS Backup & Restore" app, which can restore them |
 | Apps | install the APKs from `Apps/`; `apps.json` lists everything that was installed |
+
+## New versions
+
+Once a day the PC asks GitHub whether a newer version is out, and tells you once: with a pop-up and a banner in the
+desktop app, on the admin page, and on the phone after its next backup. You get a link to the download page; nothing is
+downloaded or installed by itself. This is the only time Proto-link uses the internet. The request contains nothing about you, your
+phones or your files, but like every website, GitHub sees your internet address. To turn it off, switch off
+**Phones › Tell me about new versions** (admin page: **Storage › Safety**), or set `"check_updates": false` in `config.json`.
 
 ## Publishing a release
 

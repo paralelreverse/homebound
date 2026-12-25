@@ -29,6 +29,7 @@ class Notifications(private val ctx: Context) {
         const val CHANNEL_WARNINGS = "warnings"
         const val ID_WARNING = 5
         const val ID_TEXT = 6
+        const val ID_VERSION = 7
 
         fun createChannels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -93,6 +94,21 @@ class Notifications(private val ctx: Context) {
             .setContentIntent(openApp())
             .build()
         NotificationManagerCompat.from(ctx).notify(ID_WARNING, n)
+    }
+
+    /** Tapping it opens the download page. */
+    @SuppressLint("MissingPermission")
+    fun newVersion(version: String) {
+        if (!Permissions.hasNotifications(ctx)) return
+        val n = NotificationCompat.Builder(ctx, CHANNEL_RESULTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Proto-link $version is out")
+            .setContentText("Tap to see what is new and to download it.")
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, ID_VERSION, NewVersion.page(version),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build()
+        NotificationManagerCompat.from(ctx).notify(ID_VERSION, n)
     }
 
     fun warningShown() = ctx.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == ID_WARNING }

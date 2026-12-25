@@ -109,7 +109,7 @@ xdotool search --name '^Proto-link$' windowsize --sync 400 700; sleep 2; shot 9-
 page messages; shot 10-narrow-messages
 stop
 
-# 5. the phone stopped backing up nine days ago, and the user was told before the restart
+# 5. the phone stopped backing up nine days ago, and the user was told before the restart; a new version is out
 app status > "$OUT/status.txt"; grep -q "Needs attention" "$OUT/status.txt" && fail "warnings although all is well"
 python3 - "$DB" <<'END'
 import json, sqlite3, sys, time
@@ -118,16 +118,25 @@ db.execute("UPDATE devices SET paired_at=1, last_backup_ok=?", (old,))
 ids = [r[0] for r in db.execute("SELECT id FROM devices")]
 db.execute("INSERT OR REPLACE INTO meta VALUES ('alerts', ?)",
            (json.dumps({f"phone:{i}": {"since": old, "told": time.time(), "alert": {}} for i in ids}),))
+# ... and a newer version is known; GitHub was asked just now, so the app doesn't do it
+db.execute("INSERT OR REPLACE INTO meta VALUES ('updates', ?)",
+           (json.dumps({"newest": "99.1.0", "checked": time.time(), "told": "99.1.0"}),))
 db.commit()
 END
 start; sleep 5; page storage; shot 12-warning-banner; page phones; sleep 1; shot 13-warning
 app status > "$OUT/status.txt"
 grep -q "for 9 days" "$OUT/status.txt" || { cat "$OUT/status.txt"; fail "no warning about a phone that stopped backing up"; }
+grep -q "Proto-link 99.1.0 is out" "$OUT/status.txt" || { cat "$OUT/status.txt"; fail "a new version isn't mentioned"; }
+# this machine has neither a browser nor the desktop service that opens links: the banner must stay
+gapplication action $APP new-version; sleep 2; shot 15-no-browser
+python3 -c 'import json, sqlite3, sys; v = json.loads(sqlite3.connect(sys.argv[1]).execute("SELECT value FROM meta WHERE key=?", ("updates",)).fetchone()[0]); sys.exit("seen" in v or v["newest"] != "99.1.0")' "$DB" \
+    || fail "the banner went away although no page was opened"
 stop
 
-# The two exceptions are missing services of the test machine, not of the app.
+# The exceptions are missing services of the test machine, not of the app. Without the service that opens links,
+# GTK 4.22 also trips over its own error message (gtk_openuri_portal..., g_task_return_error, GTask gtk_uri_launcher_launch).
 if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|Gtk-WARNING|Adwaita-WARNING|from markup|refresh failed' "$OUT/gui.log" \
-        | grep -vE 'accessibility bus|portal monitor'; then
+        | grep -vE 'accessibility bus|portal monitor|OpenURI portal|gtk_openuri_portal_open_uri_finish|g_task_return_error: assertion|GTask gtk_uri_launcher_launch'; then
     cat "$OUT/gui.log"; exit 1
 fi
 echo "GUI smoke test passed"
