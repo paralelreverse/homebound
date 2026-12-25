@@ -58,6 +58,8 @@ class BackupBrowser(Adw.Dialog):
         # TEMPORARY PROBE
         import sys
         from gi.repository import Gdk
+        print("PROBE init", __file__, __cached__, sys.version, sys.dont_write_bytecode, sys.pycache_prefix, Gtk.get_minor_version(),
+              Adw.get_minor_version(), win, win.get_focus(), file=sys.stderr, flush=True)
         k = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         k.connect("key-pressed", lambda _c, v, *_: (print("PROBE key", Gdk.keyval_name(v), "focus", win.get_focus(), "active", win.is_active(),
                                                           file=sys.stderr, flush=True), False)[1])

@@ -213,7 +213,8 @@ internal fun BackupBrowser(serverName: String, source: Source, connection: Serve
         loading = false
     }
 
-    Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+    Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false,
+        dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.systemBarsPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -351,7 +352,8 @@ private fun LargePreview(api: ServerApi?, source: String, f: BackupFile, onDismi
         if (api != null) picture = Previews.large(api, source, f)
         done = true
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize().clickable(onClickLabel = "Close", onClick = onDismiss)) {
             Column(Modifier.systemBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(f.name, style = MaterialTheme.typography.titleMedium)
