@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 
-from gi.repository import Adw, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from .link_pages import clear, icon_button, label, open_file
 from .window import action_row, human, when
@@ -24,16 +24,16 @@ class BackupBrowser(Adw.Dialog):
     def __init__(self, win, device: dict):
         super().__init__(title=f"{device['name']}'s Backup", content_width=720, content_height=640)
         self.win, self.core, self.device = win, win.core, device
-        self.path, self.shown, self._typing = "", 0, 0
+        self.path, self.shown = "", 0
         self.up = icon_button("go-up-symbolic", "Up", self._up)
         self.where = label("", "heading", ellipsize=Pango.EllipsizeMode.START, hexpand=True, xalign=0)
         self.deleted = Gtk.ToggleButton(label="Only Deleted", tooltip_text="Only files that are no longer on the phone")
         self.deleted.connect("toggled", lambda *_: self.show_folder())
         self.search = Gtk.SearchEntry(placeholder_text="Search in this folder", hexpand=True)
         self.search.connect("search-changed", lambda *_: self.show_folder())
-        # Escape clears the search, then closes, wherever the focus is.
-        keys = Gtk.ShortcutController(scope=Gtk.ShortcutScope.GLOBAL, propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        keys.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("Escape"), Gtk.CallbackAction.new(self._escape)))
+        # Escape clears the search, then closes.  Taken on the way in: with GNOME 50 something inside swallows it.
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", lambda _c, key, *_: key == Gdk.KEY_Escape and self._escape())
         self.add_controller(keys)
         bar = Gtk.Box(spacing=8, margin_top=4, margin_bottom=4, margin_start=12, margin_end=12)
         for w in (self.up, self.where):
@@ -55,26 +55,6 @@ class BackupBrowser(Adw.Dialog):
         self.set_child(view)
         self.set_focus(self.search)
         self.show_folder()
-        # TEMPORARY PROBE
-        import sys
-        from gi.repository import Gdk
-        print("PROBE init", __file__, __cached__, sys.version, sys.dont_write_bytecode, sys.pycache_prefix, Gtk.get_minor_version(),
-              Adw.get_minor_version(), win, win.get_focus(), file=sys.stderr, flush=True)
-        say = lambda *a: print("PROBE", *a, file=sys.stderr, flush=True)
-        self._probes = []
-        for name, w in (("win", win), ("dialog", self), ("search", self.search)):
-            for phase in (Gtk.PropagationPhase.CAPTURE, Gtk.PropagationPhase.BUBBLE):
-                for keep in (True, False):
-                    k = Gtk.EventControllerKey(propagation_phase=phase)
-                    k.connect("key-pressed", lambda _c, v, _k, _m, n=name, ph=phase.value_nick, kp=keep: say("key", Gdk.keyval_name(v), n, ph, "kept" if kp else "not kept") or False)
-                    w.add_controller(k)
-                    if keep:
-                        self._probes.append(k)
-        def state():
-            say("state root", self.get_root(), "focus", win.get_focus(), "active", win.is_active(), "controllers", win.observe_controllers().get_n_items(),
-                self.observe_controllers().get_n_items(), "windows", [(type(x).__name__, x.get_title(), x.is_active()) for x in Gtk.Window.list_toplevels()])
-            return self.get_root() is not None
-        GLib.timeout_add(1500, state)
 
     def toast(self, text: str, button: str = "", action=None) -> None:
         """In this dialog: the window's own messages would be behind it."""
@@ -84,8 +64,7 @@ class BackupBrowser(Adw.Dialog):
             t.connect("button-clicked", lambda *_: action())
         self.toasts.add_toast(t)
 
-    def _escape(self, *_):
-        print("PROBE escape", repr(self.search.get_text()), flush=True)
+    def _escape(self) -> bool:
         if self.search.get_text():
             self.search.set_text("")
             self.search.grab_focus()

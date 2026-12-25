@@ -6,6 +6,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.text.format.DateUtils
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,10 +16,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,11 +49,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.github.homebound.backup.formatBytes
 import io.github.homebound.data.Category
 import io.github.homebound.net.ApiException
@@ -148,7 +147,7 @@ private object Previews {
     }
 }
 
-/** Looks through a backup folder by folder, or searches it, to bring back single files. */
+/** Covers the whole screen. Looks through a backup folder by folder, or searches it, to bring back single files. */
 @Composable
 internal fun BackupBrowser(serverName: String, source: Source, connection: ServerApi, onDismiss: () -> Unit,
                            onStart: (RestoreRequest, JSONArray) -> Unit) {
@@ -213,107 +212,105 @@ internal fun BackupBrowser(serverName: String, source: Source, connection: Serve
         loading = false
     }
 
-    Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false,
-        dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.systemBarsPadding().imePadding()) {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = ::back) { Text(if (path == top && search.isEmpty()) "Close" else "‹ Back") }
-                    Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                        Text("${source.name}'s backup", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val parts = path.split('/').filter { it.isNotEmpty() }
-                        Text(if (parts.isEmpty()) "All files" else (listOf(placeName(parts[0])) + parts.drop(1)).joinToString(" › "),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+    BackHandler(onBack = ::back)
+    Surface(Modifier.fillMaxSize().then(if (shown != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+        Column(Modifier.safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = ::back) { Text(if (path == top && search.isEmpty()) "Close" else "‹ Back") }
+                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Text("${source.name}'s backup", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val parts = path.split('/').filter { it.isNotEmpty() }
+                    Text(if (parts.isEmpty()) "All files" else (listOf(placeName(parts[0])) + parts.drop(1)).joinToString(" › "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            OutlinedTextField(search, { search = it; page = 0 }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                singleLine = true, label = { Text(if (path == top) "Search" else "Search in this folder") })
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(selected = onlyDeleted, onClick = { onlyDeleted = !onlyDeleted; page = 0 },
+                    label = { Text("Only deleted from the phone") })
+                Box(Modifier.weight(1f))
+                if (files.isNotEmpty()) {
+                    val all = files.all { it.path in picked }
+                    TextButton(onClick = { for (f in files) if (all) picked.remove(f.path) else picked[f.path] = f }) {
+                        Text(if (all) "Select none" else "Select all")
                     }
                 }
-                OutlinedTextField(search, { search = it; page = 0 }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    singleLine = true, label = { Text(if (path == top) "Search" else "Search in this folder") })
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(selected = onlyDeleted, onClick = { onlyDeleted = !onlyDeleted; page = 0 },
-                        label = { Text("Only deleted from the phone") })
-                    Box(Modifier.weight(1f))
-                    if (files.isNotEmpty()) {
-                        val all = files.all { it.path in picked }
-                        TextButton(onClick = { for (f in files) if (all) picked.remove(f.path) else picked[f.path] = f }) {
-                            Text(if (all) "Select none" else "Select all")
+            }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                items(folders, key = { "d" + it.path }) { d ->
+                    Row(Modifier.fillMaxWidth().clickable { show(d.path) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("📁", Modifier.padding(end = 16.dp), style = MaterialTheme.typography.headlineSmall)
+                        Column(Modifier.weight(1f)) {
+                            Text(if (path.isEmpty()) placeName(d.name) else d.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${files(d.files)} · ${formatBytes(d.bytes)}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Text("›", style = MaterialTheme.typography.titleLarge)
                     }
                 }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                    items(folders, key = { "d" + it.path }) { d ->
-                        Row(Modifier.fillMaxWidth().clickable { show(d.path) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text("📁", Modifier.padding(end = 16.dp), style = MaterialTheme.typography.headlineSmall)
-                            Column(Modifier.weight(1f)) {
-                                Text(if (path.isEmpty()) placeName(d.name) else d.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${files(d.files)} · ${formatBytes(d.bytes)}", style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Text("›", style = MaterialTheme.typography.titleLarge)
+                items(files, key = { "f" + it.path }) { f ->
+                    fun toggle() { if (picked.remove(f.path) == null) picked[f.path] = f }
+                    Row(Modifier.fillMaxWidth().clickable(onClick = ::toggle).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Preview(api, source.id, f) { shown = f }
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${formatBytes(f.size)} · " + DateUtils.formatDateTime(ctx, f.time, DateUtils.FORMAT_SHOW_DATE or
+                                DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (f.deleted) Text("Deleted from the phone", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error)
+                            if (search.isNotEmpty()) Text(f.path.substringAfter('/').substringBeforeLast('/', ""),
+                                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        Checkbox(checked = f.path in picked, onCheckedChange = { toggle() })
                     }
-                    items(files, key = { "f" + it.path }) { f ->
-                        fun toggle() { if (picked.remove(f.path) == null) picked[f.path] = f }
-                        Row(Modifier.fillMaxWidth().clickable(onClick = ::toggle).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Preview(api, source.id, f) { shown = f }
-                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${formatBytes(f.size)} · " + DateUtils.formatDateTime(ctx, f.time, DateUtils.FORMAT_SHOW_DATE or
-                                    DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (f.deleted) Text("Deleted from the phone", style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error)
-                                if (search.isNotEmpty()) Text(f.path.substringAfter('/').substringBeforeLast('/', ""),
-                                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                item(key = "end") {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        when {
+                            error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(error!!, color = MaterialTheme.colorScheme.error)
+                                TextButton(onClick = { api = null; retry++ }) { Text("Try again") }
                             }
-                            Checkbox(checked = f.path in picked, onCheckedChange = { toggle() })
-                        }
-                    }
-                    item(key = "end") {
-                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                            when {
-                                error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(error!!, color = MaterialTheme.colorScheme.error)
-                                    TextButton(onClick = { api = null; retry++ }) { Text("Try again") }
-                                }
-                                loading -> CircularProgressIndicator()
-                                more -> LaunchedEffect(files.size) { page++ }     // scrolled to the end
-                                folders.isEmpty() && files.isEmpty() -> Text(
-                                    if (search.isNotEmpty()) "Nothing found" else if (onlyDeleted) "Nothing here was deleted from the phone"
-                                    else "There are no files here", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            loading -> CircularProgressIndicator()
+                            more -> LaunchedEffect(files.size) { page++ }     // scrolled to the end
+                            folders.isEmpty() && files.isEmpty() -> Text(
+                                if (search.isNotEmpty()) "Nothing found" else if (onlyDeleted) "Nothing here was deleted from the phone"
+                                else "There are no files here", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-                HorizontalDivider()
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    if (picked.isEmpty()) {
-                        Text("Choose the files you want back. They go into the folder where they were, and nothing on this phone is replaced.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        val smaller = picked.values.any { it.smallSize != null }
-                        if (smaller) Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Phone-sized videos")
-                                Text("Get the 1080p copies; the 4K originals stay on $serverName",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(checked = small, onCheckedChange = { small = it })
+            }
+            HorizontalDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                if (picked.isEmpty()) {
+                    Text("Choose the files you want back. They go into the folder where they were, and nothing on this phone is replaced.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    val smaller = picked.values.any { it.smallSize != null }
+                    if (smaller) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Phone-sized videos")
+                            Text("Get the 1080p copies; the 4K originals stay on $serverName",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        val storage = Permissions.hasStorage(ctx)
-                        if (!storage) Text("Allow “All files access” first (Permissions card) so files can be put back.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${files(picked.size)} · " + formatBytes(picked.values.sumOf { if (small && it.smallSize != null) it.smallSize else it.size }),
-                                Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                            TextButton(onClick = { picked.clear() }) { Text("Clear") }
-                            Button(enabled = storage, onClick = {
-                                onStart(RestoreRequest(source.id, source.name, emptySet(), small, picked = true),
-                                    JSONArray(picked.values.map { it.json }))
-                            }) { Text("Restore") }
-                        }
+                        Switch(checked = small, onCheckedChange = { small = it })
+                    }
+                    val storage = Permissions.hasStorage(ctx)
+                    if (!storage) Text("Allow “All files access” first (Permissions card) so files can be put back.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${files(picked.size)} · " + formatBytes(picked.values.sumOf { if (small && it.smallSize != null) it.smallSize else it.size }),
+                            Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                        TextButton(onClick = { picked.clear() }) { Text("Clear") }
+                        Button(enabled = storage, onClick = {
+                            onStart(RestoreRequest(source.id, source.name, emptySet(), small, picked = true),
+                                JSONArray(picked.values.map { it.json }))
+                        }) { Text("Restore") }
                     }
                 }
             }
@@ -352,21 +349,19 @@ private fun LargePreview(api: ServerApi?, source: String, f: BackupFile, onDismi
         if (api != null) picture = Previews.large(api, source, f)
         done = true
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false)) {
-        Surface(Modifier.fillMaxSize().clickable(onClickLabel = "Close", onClick = onDismiss)) {
-            Column(Modifier.systemBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(f.name, style = MaterialTheme.typography.titleMedium)
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    val b = picture
-                    when {
-                        b != null -> Image(b.asImageBitmap(), f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                        done -> Text("This picture can't be shown here, but it can be restored.")
-                        else -> CircularProgressIndicator()
-                    }
+    BackHandler(onBack = onDismiss)
+    Surface(Modifier.fillMaxSize().clickable(onClickLabel = "Close", onClick = onDismiss)) {
+        Column(Modifier.safeDrawingPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(f.name, style = MaterialTheme.typography.titleMedium)
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val b = picture
+                when {
+                    b != null -> Image(b.asImageBitmap(), f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    done -> Text("This picture can't be shown here, but it can be restored.")
+                    else -> CircularProgressIndicator()
                 }
-                TextButton(onClick = onDismiss, Modifier.align(Alignment.End)) { Text("Close") }
             }
+            TextButton(onClick = onDismiss, Modifier.align(Alignment.End)) { Text("Close") }
         }
     }
 }

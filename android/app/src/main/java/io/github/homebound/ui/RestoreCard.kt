@@ -72,7 +72,7 @@ private fun Context.startFirst(intents: List<Intent>) {
 
 /** "Restore from a backup": choose a backup, watch the restore, then finish the steps that need the user. */
 @Composable
-fun RestoreCard(serverName: String, tick: Int) {
+internal fun RestoreCard(serverName: String, tick: Int, onBrowse: (Source, ServerApi) -> Unit) {
     val ctx = LocalContext.current
     val state = remember { RestoreState(ctx) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -80,7 +80,6 @@ fun RestoreCard(serverName: String, tick: Int) {
         .collectAsState(initial = emptyList())
     val work = infos.firstOrNull { !it.state.isFinished }
     var choosing by remember { mutableStateOf(false) }
-    var browsing by remember { mutableStateOf<Pair<Source, ServerApi>?>(null) }
     val key = tick + refresh + infos.size + (infos.firstOrNull()?.state?.ordinal ?: 0)
 
     Card(Modifier.fillMaxWidth(), colors = if (state.active) CardDefaults.cardColors(
@@ -101,17 +100,10 @@ fun RestoreCard(serverName: String, tick: Int) {
         }
     }
     if (choosing) RestoreChooser(serverName, onDismiss = { choosing = false },
-        onBrowse = { source, api -> choosing = false; browsing = source to api }) { req ->
+        onBrowse = { source, api -> choosing = false; onBrowse(source, api) }) { req ->
         choosing = false
         RestoreWorker.startFiles(ctx, req)
         refresh++
-    }
-    browsing?.let { (source, api) ->
-        BackupBrowser(serverName, source, api, onDismiss = { browsing = null }) { req, files ->
-            browsing = null
-            RestoreWorker.startFiles(ctx, req, files)
-            refresh++
-        }
     }
 }
 

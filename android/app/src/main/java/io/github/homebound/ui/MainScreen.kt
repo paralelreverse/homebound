@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.work.WorkInfo
@@ -58,9 +59,11 @@ import io.github.homebound.data.ActivityLog
 import io.github.homebound.data.Category
 import io.github.homebound.data.LocalIndex
 import io.github.homebound.data.Settings
-import io.github.homebound.net.Pairing
 import io.github.homebound.link.Link
+import io.github.homebound.net.Pairing
 import io.github.homebound.net.PairingCode
+import io.github.homebound.net.ServerApi
+import io.github.homebound.restore.RestoreWorker
 import io.github.homebound.trigger.Triggers
 import io.github.homebound.util.Permissions
 import kotlinx.coroutines.Dispatchers
@@ -119,7 +122,9 @@ fun MainScreen(activity: MainActivity) {
         }
     }
 
-    Scaffold { padding ->
+    var browsing by remember { mutableStateOf<Pair<Source, ServerApi>?>(null) }
+    // A screen reader must not read what is behind the backup's files.
+    Scaffold(if (browsing != null) Modifier.clearAndSetSemantics { } else Modifier) { padding ->
         LazyColumn(
             contentPadding = PaddingValues(
                 start = 16.dp, end = 16.dp,
@@ -141,7 +146,7 @@ fun MainScreen(activity: MainActivity) {
                 item { StatusCard(settings, running, waiting, tick + refresh) }
                 item { LinkCard(settings, tick + refresh) { refresh++ } }
                 item { PermissionsCard(settings, tick + refresh) { refresh++ } }
-                item { RestoreCard(settings.serverName, tick + refresh) }
+                item { RestoreCard(settings.serverName, tick + refresh) { source, api -> browsing = source to api } }
                 item { CategoriesCard(settings) }
                 item { VideosCard(settings) }
                 item { OptionsCard(settings) }
@@ -158,6 +163,13 @@ fun MainScreen(activity: MainActivity) {
                     }
                 }
             }
+        }
+    }
+    browsing?.let { (source, api) ->
+        BackupBrowser(settings.serverName, source, api, onDismiss = { browsing = null }) { req, files ->
+            browsing = null
+            RestoreWorker.startFiles(ctx, req, files)
+            refresh++
         }
     }
 }
