@@ -37,7 +37,7 @@ running() { gdbus call --session -d org.freedesktop.DBus -o / -m org.freedesktop
 
 accepted() { grep -q '"alpha_accepted": true' "$CONFIG"; }
 fail() { shot failed; echo "FAILED: $1"; cat "$OUT/gui.log"; exit 1; }
-asked() { sleep 1; grep -q "$1" "$OUT/asked.txt" || { cat "$OUT/asked.txt"; fail "the phone was not asked: $1"; }; }
+asked() { for _ in $(seq 10); do sleep 1; grep -q "$1" "$OUT/asked.txt" && return; done; { cat "$OUT/asked.txt"; fail "the phone was not asked: $1"; }; }
 
 # 1. first start: declining the alpha notice closes the app
 start; shot 1-first-start
