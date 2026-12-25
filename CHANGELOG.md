@@ -5,6 +5,23 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+## 1.3.1 (2026-12-24)
+
+By claude. Fixes three bugs in restoring to a phone, found right after 1.3.0 was published. Everything else is the same as
+in [1.3.0](https://github.com/paralelreverse/homebound/releases/tag/v1.3.0).
+
+**Fixed** (claude)
+- Phone: picture messages from one person could be restored as a group conversation with that person and the user's own number.
+- Phone: of several picture messages that arrived in the same second, only one was restored.
+- Phone: starting an interrupted restore again saved a photo or file a second time if another file already had its name.
+- Phone: files on an SD card that can't be read at the moment are no longer reported as deleted.
+
+**Tested**
+- Android 16 emulator against the real server, with prepared messages: one person stays one person, whether or not the message
+  lists the user's own number; groups stay groups; both messages from the same second are there. A second restore added
+  nothing, neither messages nor the photo whose name was taken, and the phone's own photo with that name was untouched.
+- **Not tested:** real phones, messages from other makers' phones, and the SD card change.
+
 ## 1.3.0 (2026-12-24)
 
 By claude. 1.2.0 was never published, so this is also the first download with the new name and the phone link: messages,

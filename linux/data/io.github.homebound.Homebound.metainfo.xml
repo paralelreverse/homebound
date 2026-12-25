@@ -44,6 +44,11 @@
     <category>Archiving</category>
   </categories>
   <releases>
+    <release version="1.3.1" date="2026-12-24">
+      <description>
+        <p>Fixes restoring messages and photos to a phone.</p>
+      </description>
+    </release>
     <release version="1.3.0" date="2026-12-24">
       <description>
         <p>Checks backed-up files and has damaged ones sent again, warns when backups stop, restores from the mirror drive, recognises a phone that is paired again, shows whether a text was really sent, and shows who is in a group message.</p>

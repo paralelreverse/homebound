@@ -216,21 +216,21 @@ class RestoreEngine(
             var (phonePath, dest) = t
             report("Restoring files", dest.name)
             try {
-                if (dest.exists()) {
-                    // already here, as the original or as its phone-sized copy?
-                    val have = if (dest.length() == e.size || (e.smallSha != null && dest.length() == e.smallSize))
-                        sha256File(dest, cancelled) else null
-                    if (have != null && (have == e.sha256 || have == e.smallSha)) {
-                        index.put(phonePath, e.category, dest.length(), dest.lastModified(), have!!, LocalIndex.STATE_HASHED)
-                        alreadyHere++
-                        filesDone++
-                        bytesDone += wantSize
-                        continue
-                    }
-                    // a different file with this name: keep both
-                    val alt = uniqueName(dest)
-                    phonePath = phonePath.substringBeforeLast('/') + "/" + alt.name
-                    dest = alt
+                // A different file with this name: keep both. An earlier try of this restore may have done that already.
+                var here: String? = null
+                val names = otherNames(dest).iterator()
+                while (dest.exists()) {
+                    here = contentOf(dest, e)
+                    if (here != null) break
+                    dest = names.next()
+                    phonePath = phonePath.substringBeforeLast('/') + "/" + dest.name
+                }
+                if (here != null) {
+                    index.put(phonePath, e.category, dest.length(), dest.lastModified(), here, LocalIndex.STATE_HASHED)
+                    alreadyHere++
+                    filesDone++
+                    bytesDone += wantSize
+                    continue
                 }
                 val dir = dest.parentFile!!
                 dir.mkdirs()
@@ -285,15 +285,16 @@ class RestoreEngine(
         if (dir.usableSpace < size + 256L * 1024 * 1024) throw IOException("This phone is out of storage space")
     }
 
-    private fun uniqueName(f: File): File {
+    /** Checksum of [f] if it is this file from the backup, as the original or as its phone-sized copy. */
+    private fun contentOf(f: File, e: Entry): String? {
+        if (f.length() != e.size && (e.smallSha == null || f.length() != e.smallSize)) return null
+        return sha256File(f, cancelled).takeIf { it == e.sha256 || it == e.smallSha }
+    }
+
+    private fun otherNames(f: File): Sequence<File> {
         val stem = f.nameWithoutExtension
         val ext = f.extension.let { if (it.isEmpty()) "" else ".$it" }
-        var i = 1
-        while (true) {
-            val c = File(f.parentFile, "$stem (restored${if (i > 1) " $i" else ""})$ext")
-            if (!c.exists()) return c
-            i++
-        }
+        return generateSequence(1) { it + 1 }.map { File(f.parentFile, "$stem (restored${if (it > 1) " $it" else ""})$ext") }
     }
 
     private fun flushScan() {
