@@ -24,6 +24,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.telephony.TelephonyManager
+import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -230,7 +231,17 @@ class LinkService : Service() {
             "contacts" -> { need(LinkFeature.MESSAGES); return Texts.contacts(this) }
             "sms.threads" -> { need(LinkFeature.MESSAGES); return Texts.threads(this) }
             "sms.messages" -> { need(LinkFeature.MESSAGES)
-                return Texts.messages(this, m.getLong("thread"), m.optLong("before", Long.MAX_VALUE)) }
+                return Texts.messages(this, m.getLong("thread"), m.optLong("before", Long.MAX_VALUE), m.optBoolean("pictures")) }
+            "sms.picture" -> { need(LinkFeature.MESSAGES)
+                val picture = Texts.picture(this, m.getString("picture"))
+                if (m.has("transfer")) picture.inputStream().use { api.linkUpload(m.getString("transfer"), it, picture.size.toLong()) }
+                else return JSONObject().put("jpeg", Base64.encodeToString(
+                    Pictures.jpeg(Pictures.decode(picture, m.optInt("size", 480).coerceIn(64, 1600)), 80), Base64.NO_WRAP))
+            }
+            // Not a field of "sms.send": an older app would send the text without the picture.
+            "mms.send" -> { need(LinkFeature.MESSAGES)
+                return JSONObject().put("thread", Outgoing.sendPicture(this, m.getString("number"), m.optString("text"), m.getString("key")) {
+                    api.linkDownload(m.getString("transfer"), it) }) }
             "sms.send" -> { need(LinkFeature.MESSAGES)
                 return JSONObject().put("thread", Outgoing.send(this, m.getString("number"), m.getString("text"), m.optString("key"))) }
             "media" -> { need(LinkFeature.MEDIA); NotificationMirror.instance?.media(m.getString("player"), m.getString("command")) }

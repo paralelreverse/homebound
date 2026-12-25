@@ -167,6 +167,7 @@ class PhoneLink(unittest.TestCase):
         self.assertEqual((got["state"], got["number"], got["name"], got["text"]), ("failed", "+1555", "", "Hi"))
         self.assertEqual(len(got["error"]), 300)
         self.assertNotIn("extra", got)
+        self.assertIs(got["picture"], False)
 
     def test_requests(self):
         self.phone.answers["sms.threads"] = lambda m: {"threads": [{"id": 7, "name": "Ana"}]}
@@ -179,6 +180,41 @@ class PhoneLink(unittest.TestCase):
         wait_for(lambda: self.b_id not in self.link.connected(), "the other test's phone to be gone")
         with self.assertRaisesRegex(LinkError, "not connected"):
             self.link.request(self.b_id, "contacts")
+
+    def test_picture_messages(self):
+        photo, got = self.tmp / "R&D party.png", []
+        photo.write_bytes(os.urandom(300_000))
+
+        def take(m):
+            got.append((m["number"], m["text"], m["key"], self.a.call("GET", f"/api/v1/link/transfers/{m['transfer']}")[1]))
+            return {"thread": 7}
+        self.phone.answers["mms.send"] = take
+        self.assertEqual(self.link.send_picture(self.a_id, "+1555", "Look", "k1", photo)["thread"], 7)
+        self.assertEqual(got, [("+1555", "Look", "k1", photo.read_bytes())])
+        self.assertEqual({t["state"] for t in self.link.transfers.values() if t["name"] == photo.name}, {"done"})
+        # the phone knows this message already: it takes nothing, and that is no error
+        self.phone.answers["mms.send"] = lambda m: {"thread": 7}
+        self.link.send_picture(self.a_id, "+1555", "Look", "k1", photo)
+        # an app from before picture messages
+        self.phone.answers["mms.send"] = lambda m: {"error": "This version of the phone app can't do that yet (mms.send)."}
+        with self.assertRaisesRegex(LinkError, "can't do that yet"):
+            self.link.send_picture(self.a_id, "+1555", "Look", "k2", photo)
+        self.assertEqual([t["state"] for t in self.link.transfers.values() if t["name"] == photo.name], ["done", "done", "failed"])
+        asked = len(self.phone.messages)
+        for bad in (self.tmp, self.tmp / "missing.png"):
+            with self.assertRaisesRegex(LinkError, "can't be read"):
+                self.link.send_picture(self.a_id, "+1555", "", "k3", bad)
+        with open(self.tmp / "big.png", "wb") as f:
+            f.truncate((30 << 20) + 1)
+        with self.assertRaisesRegex(LinkError, "too large"):
+            self.link.send_picture(self.a_id, "+1555", "", "k4", self.tmp / "big.png")
+        self.assertEqual([m for m in self.phone.messages[asked:] if m["type"] == "mms.send"], [])
+
+        def give(m):
+            return {} if self.a.call("PUT", f"/api/v1/link/transfers/{m['transfer']}", raw=m["picture"].encode())[0] == 200 else {"error": "no"}
+        self.phone.answers["sms.picture"] = give
+        t = self.link.fetch_picture(self.a_id, "14", "Picture.jpg")
+        self.assertEqual((Path(t["path"]).parent, Path(t["path"]).read_text()), (self.link.folder(), "14"))
 
     def test_a_phone_cannot_answer_for_another(self):
         other = LivePhone(self.b)

@@ -29,6 +29,17 @@ def png(r, g, b, size=64) -> str:
                             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")).decode()
 
 
+def photo(w=640, h=480) -> bytes:
+    """A picture that shows whether it is complete, upright and undistorted: blue to orange, with a white disc top left."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + b"".join(
+        b"\xff\xff\xff" if (x - w // 4) ** 2 + (y - h // 4) ** 2 < (h // 8) ** 2 else bytes((40 + 200 * y // h, 120, 220 - 180 * y // h))
+        for x in range(w)) for y in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
 THREADS = [
     {"id": 1, "number": "+15550101", "name": "Ana & Ben", "date": NOW - 4 * MIN, "text": "See you at 7 <3", "sent": False, "unread": 2},
     {"id": 2, "number": "+15550102", "name": "", "date": NOW - 3 * HOUR, "text": "Your parcel arrives today", "sent": False, "unread": 0},
@@ -48,6 +59,10 @@ GROUP = [
     {"date": NOW - 7 * HOUR, "text": "Who has time on Saturday?", "sent": False, "mms": True, "from": "Carla <3"},
     {"date": NOW - 6 * HOUR, "text": "I do", "sent": True, "state": "sent", "mms": True},
     {"date": NOW - 5 * HOUR, "text": "Saturday then!", "sent": False, "mms": True, "from": "+15550105"},
+]
+PICTURES = [
+    {"date": NOW - 3 * DAY, "text": "", "sent": False, "mms": True, "pictures": [{"id": "14", "type": "image/png"}, {"id": "gone", "type": "image/png"}]},
+    {"date": NOW - 2 * DAY, "text": "Thanks, that works for me.", "sent": True, "state": "sent"},
 ]
 NOTIFICATIONS = [
     {"key": "a", "package": "org.mail", "app": "Mail", "title": "Library", "text": "Two books are due on Friday.",
@@ -92,23 +107,39 @@ def main(uri: str, asked: str) -> None:
         st, r, _ = phone.call("PUT", f"/api/v1/link/transfers/{m['transfer']}", raw=b"from the phone")
         return {} if st == 200 else {"error": str(r)}
 
-    def send(m):
-        """The first text fails: no signal.  Later ones are sent."""
-        first = not any(x.get("state") for x in MESSAGES)
-        x = {"date": int(time.time() * 1000), "text": m["text"], "sent": True, "state": "sending"}
+    def picture(m):
+        if m["picture"] not in ("14", "out:1"):
+            return {"error": "This picture is gone."}
+        if "transfer" not in m:
+            return {"jpeg": base64.b64encode(photo()).decode()}
+        st, r, _ = phone.call("PUT", f"/api/v1/link/transfers/{m['transfer']}", raw=photo())
+        return {} if st == 200 else {"error": str(r)}
+
+    def send_picture(m):
+        st, data, _ = phone.call("GET", f"/api/v1/link/transfers/{m['transfer']}")
+        return send(m, mms=True, key=m["key"], pictures=[{"id": "out:1", "type": "image/jpeg"}]) if (st, data) == (200, photo()) else {
+            "error": f"The picture didn't arrive: {st}"}
+
+    def send(m, **more):
+        """The first text and the first picture fail: no signal.  Later ones are sent."""
+        first = not any(x.get("state") and bool(x.get("mms")) == bool(more) for x in MESSAGES)
+        x = {"date": int(time.time() * 1000), "text": m["text"], "sent": True, "state": "sending", **more}
         MESSAGES.append(x)
 
         def answer():
             time.sleep(2)
             x.update(state="failed", error="The phone has no signal.") if first else x.update(state="sent")
-            live.event("sms.status", state=x["state"], number=m["number"], name="Ana & Ben", text=m["text"], error=x.get("error", ""))
+            live.event("sms.status", state=x["state"], number=m["number"], name="Ana & Ben", text=m["text"], error=x.get("error", ""),
+                       picture=bool(more))
             live.event("sms.changed")
         threading.Thread(target=answer, daemon=True).start()
         return {"thread": 1}
     live.answers.update({
         "sms.send": send,
+        "mms.send": send_picture,
+        "sms.picture": picture,
         "sms.threads": lambda m: {"threads": THREADS},
-        "sms.messages": lambda m: {"messages": {1: MESSAGES, 4: GROUP}.get(m["thread"], MESSAGES[:1]), "more": m["thread"] == 1 and "before" not in m},
+        "sms.messages": lambda m: {"messages": {1: MESSAGES, 3: PICTURES, 4: GROUP}.get(m["thread"], MESSAGES[:1]), "more": m["thread"] == 1 and "before" not in m},
         "contacts": lambda m: {"contacts": [{"name": "Ana & Ben", "number": "+15550101"}, {"name": "Dentist", "number": "+15550103"}]},
         "files.list": lambda m: {"entries": folder(m["path"])},
         "files.get": give,

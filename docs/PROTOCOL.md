@@ -130,8 +130,10 @@ Messages from the PC have a `type`, and an `id` when an answer is expected. The 
 | PC → phone | Fields | Answer |
 |---|---|---|
 | `sms.threads` | | `threads: [{id, number, name, date, text, sent, state, unread, group?}]`. `group: [{number, name}]` when several people take part; `number` is then empty, because `sms.send` reaches only one person |
-| `sms.messages` | `thread`, `before?` (date) | `messages: [{date, text, sent, state, error, failed, mms, from?}]` oldest first, `more`. `from`: who wrote it, only in groups. `state`: empty (received), `sending`, `sent`, `failed` or `unconfirmed` (the mobile network never answered); `error`: why, for the user. Phones before 1.3 only have `failed` |
+| `sms.messages` | `thread`, `before?` (date), `pictures?` | `messages: [{date, text, sent, state, error, failed, mms, from?, pictures?, key?}]` oldest first, `more`. With `pictures: true` (PCs after 1.3.1), `pictures: [{id, type}]` lists a message's pictures; otherwise `text` only mentions them. `key`: of a picture message sent with `mms.send`. `from`: who wrote it, only in groups. `state`: empty (received), `sending`, `sent`, `failed` or `unconfirmed` (the mobile network never answered); `error`: why, for the user. Phones before 1.3 only have `failed` |
 | `sms.send` | `number`, `text`, `key` | `thread`, as soon as Android has the text. The result comes later as `sms.status`. The same `key` again doesn't send again |
+| `sms.picture` | `picture` (its id), `size?`, `transfer?` | `jpeg` (base64), upright and with at most `size` pixels on its longer side (64 to 1600, normally 480). With `transfer`, the phone uploads the picture as it is instead |
+| `mms.send` | `number`, `text` (may be empty), `key`, `transfer` | `thread`, as soon as Android has the message. The phone fetches the picture with `transfer`, shrinks it to what the SIM card's settings allow (at most 1 MB) and sends it as a new JPEG without place or camera details; a GIF that is small enough stays as it is. The result comes as `sms.status`. An own request, because phones up to 1.3.1 would send the text without the picture |
 | `contacts` | | `contacts: [{name, number}]` |
 | `files.list` | `path` (empty: the storages) | `entries: [{name, path, dir, size, time}]` |
 | `files.get` | `path`, `transfer` | after the upload |
@@ -152,7 +154,7 @@ Messages from the PC have a `type`, and an `id` when an answer is expected. The 
 | `call` | `state`: ringing, talking, idle; `number`, `name`, `missed` |
 | `media` | `players: [{id, app, title, artist, playing}]` |
 | `sms.changed` | |
-| `sms.status` | the mobile network's answer to a text sent from the PC: `state` (`sent`, `failed`), `number`, `name`, `text`, `error`. "Sent" means that the network took it, not that it was received |
+| `sms.status` | the mobile network's answer to a text or picture sent from the PC: `state` (`sent`, `failed`), `number`, `name`, `text`, `error`, `picture` (true for a picture message). "Sent" means that the network took it, not that it was received |
 | `clipboard`, `share` | `text` |
 
 Dates are milliseconds. Each feature can be switched off on the phone, which then refuses it. The PC keeps

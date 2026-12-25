@@ -15,7 +15,7 @@ if [ -n "${HOMEBOUND_SOURCE:-}" ]; then
 else
     CONFIG=$HOME/.var/app/$APP/config/homebound/config.json
     DB=$HOME/.var/app/$APP/data/homebound/homebound.sqlite3
-    app() { flatpak run --env=GSK_RENDERER=cairo $APP "$@"; }
+    app() { flatpak run --env=GSK_RENDERER=cairo --env=GDK_DEBUG="${GDK_DEBUG:-}" $APP "$@"; }
 fi
 
 openbox & WM=$!
@@ -55,7 +55,8 @@ stop
 # 3. the main window with a drive whose name isn't valid markup, then the pairing code
 mkdir -p "$HOME/R&D drive"
 app add-location "$HOME/R&D drive"
-start; page storage; shot 2-storage
+export GDK_DEBUG=no-portals   # this machine has no desktop service for file dialogs: use GTK's own one
+start; unset GDK_DEBUG; page storage; shot 2-storage
 gapplication action $APP pair; sleep 4; shot 3-pairing
 xdotool key Escape; sleep 1
 
@@ -82,6 +83,17 @@ click 330 215 2; xdotool type --delay 40 "only for Ana"
 click 330 268 2; asked '"thread": 2'; xdotool key Return; sleep 2; shot 5f-other-person
 grep -q "only for Ana" "$OUT/asked.txt" && fail "a text typed for one person was sent to another"
 click 330 215 2; shot 5g-draft-kept; xdotool key Return; asked '"number": "+15550101", "text": "only for Ana"'
+# pictures: small in the conversation, larger with a click, saved from there; then the saved one is sent, and again after it failed
+click 330 375 3; asked '"picture": "14"'; asked '"picture": "gone"'; shot 5h-pictures
+click 620 300 2; asked '"size": 1600'; shot 5i-picture; xdotool key Tab; sleep 0.3; xdotool key Return; sleep 2; shot 5j-picture-saved
+saved=$(find "$HOME" -name 'Picture 20*.png' 2>/dev/null | head -1); [ -n "$saved" ] || fail "the picture was not saved"
+xdotool key Escape; sleep 1; click 330 215 2; shot 5k-picture-closed; click 518 766 3; shot 5k-choose-picture
+# GTK's dialog first only shows the folder: click the picture, then "Open"
+xdotool type --delay 40 "$saved"; sleep 1; xdotool key Return; sleep 2; shot 5k-file-found
+click 430 337 1; click 864 600 2; shot 5l-picture-chosen
+xdotool type --delay 40 "Look"; xdotool key Return; asked '"text": "Look"'; sleep 4; shot 5m-picture-not-sent
+click 913 712 4; shot 5n-picture-sent; [ "$(grep -c '"mms.send"' "$OUT/asked.txt")" = 2 ] || fail "Try Again did not send the picture again"
+grep -q "didn't arrive" "$OUT/gui.log" && fail "the phone got a damaged picture"
 page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones
