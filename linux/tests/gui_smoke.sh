@@ -37,7 +37,7 @@ running() { gdbus call --session -d org.freedesktop.DBus -o / -m org.freedesktop
 
 accepted() { grep -q '"alpha_accepted": true' "$CONFIG"; }
 fail() { shot failed; echo "FAILED: $1"; cat "$OUT/gui.log"; exit 1; }
-asked() { sleep 1; grep -q "$1" "$OUT/asked.txt" || { cat "$OUT/asked.txt"; fail "the phone was not asked: $1"; }; }
+asked() { for _ in $(seq 10); do sleep 1; grep -q "$1" "$OUT/asked.txt" && return; done; { cat "$OUT/asked.txt"; fail "the phone was not asked: $1"; }; }
 
 # 1. first start: declining the alpha notice closes the app
 start; shot 1-first-start
@@ -85,6 +85,16 @@ click 330 215 2; shot 5g-draft-kept; xdotool key Return; asked '"number": "+1555
 page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones
+# look through the backup: find the deleted photo, save a copy on the PC, and put it back on the phone
+gapplication action $APP backup; sleep 2; shot 14-backup
+xdotool type --delay 40 "camera"; sleep 2; shot 14a-search
+xdotool key ctrl+a; xdotool type --delay 40 "party"; sleep 2; shot 14b-deleted
+xdotool key Tab; sleep 0.3; xdotool key Tab; sleep 0.3; xdotool key Return; sleep 1; shot 14c-saved
+xdotool key Tab; sleep 0.3; xdotool key Return; sleep 3; shot 14d-put-back
+asked '"folder": "primary/DCIM/Camera"'; grep -q 'R&D <party>.jpg' "$OUT/asked.txt" || fail "the wrong file was put back"
+find "$HOME" -name 'R&D *party*' -not -path "$HOME/R&D drive/*" 2>/dev/null | tee "$OUT/saved.txt"
+grep -q . "$OUT/saved.txt" || fail "no copy was saved on the PC"
+xdotool key Escape; sleep 1; shot 14e-search-cleared; xdotool key Escape; sleep 1; shot 14f-closed
 page storage; xdotool mousemove 600 500 click --repeat 20 --delay 30 5; sleep 1; shot 11-backup-check
 click 817 743 3  # "Check Now"
 python3 -c 'import sqlite3, sys; sys.exit(not sqlite3.connect(sys.argv[1]).execute("SELECT 1 FROM events WHERE message LIKE ?", ("Backup check finished%",)).fetchone())' "$DB" \

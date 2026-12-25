@@ -61,7 +61,8 @@ class HomeboundApp(Adw.Application):
         self.core.start()
         for name, cb, accels in (("quit", self._quit, ["<primary>q"]),
                                  ("about", self._about, []),
-                                 ("pair", lambda *a: self._show(pair=True), [])):
+                                 ("pair", lambda *a: self._show(pair=True), []),
+                                 ("backup", lambda *a: (self._show(), self.window.open_backup()), [])):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", cb)
             self.add_action(action)

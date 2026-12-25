@@ -5,6 +5,22 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Look through a backup and get back single files** (claude)
+- Phone: "Choose single files…" when restoring: folders, search, small pictures, and a filter for what was deleted from the phone.
+- Desktop app: a folder button next to each phone opens its backup. Save a copy in Downloads or put a file back on the phone.
+- Files are checked before they are handed out, so a damaged copy is never restored; the mirror drive is used if it has a good one.
+- The PC and the phone both need this version.
+
+**Tested** (looking through a backup)
+- Android 16 emulator against the real server: folders, search, the filter, small and large pictures (also turned ones), a
+  folder with 700 files. A deleted photo, a text file and a video (as its small copy) came back with the right content, the photo with its
+  old date, and the next backup sent nothing again. A photo put back from the PC arrived identical, and only once.
+- The Flatpak on GitHub with a stand-in phone: search, save a copy, put a file back.
+- 100,000 files in one backup: a folder opens in about half a second.
+- In two early emulator runs the app froze or vanished right after the restore list opened, while the Play Store was updating itself and
+  memory was short. It didn't happen again in the four runs after that; the cause isn't known.
+- **Not tested:** real phones, an SD card, another phone's backup, and pictures such as HEIC.
+
 **Calendar backup and restore** (claude)
 - With at least one event in the calendar, every backup stored a new copy of it on the PC, even when nothing had changed.
 - A restored calendar brought back dates that had been deleted from a repeating event, and showed changed dates twice.

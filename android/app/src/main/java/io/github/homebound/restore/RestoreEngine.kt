@@ -34,6 +34,8 @@ data class RestoreRequest(
     val smallVideos: Boolean,
     /** Also files that were deleted on the backed-up phone after they were backed up. */
     val includeDeleted: Boolean = false,
+    /** Only the single files in [RestoreState.pickedFile], instead of whole categories. */
+    val picked: Boolean = false,
 )
 
 /**
@@ -58,7 +60,7 @@ class RestoreEngine(
         private val running = AtomicBoolean(false)
         val isRunning get() = running.get()
 
-        private val FILE_CATEGORIES = setOf(Category.PHOTOS, Category.VIDEOS, Category.MUSIC, Category.FILES).map { it.key }
+        val FILE_CATEGORIES = setOf(Category.PHOTOS, Category.VIDEOS, Category.MUSIC, Category.FILES).map { it.key }
 
         /** Finds the paired PC on the current Wi-Fi.  Blocking. */
         fun connect(ctx: Context): ServerApi? {
@@ -115,23 +117,21 @@ class RestoreEngine(
     private fun runExclusive(): String {
         progress(Progress("Looking for ${Settings(ctx).serverName}…"))
         val api = connect(ctx) ?: throw IOException("${Settings(ctx).serverName} is not reachable on this Wi-Fi")
-        log("Restoring ${request.sourceName}'s backup")
-
-        progress(Progress("Reading the backup's file list…"))
         val entries = ArrayList<Entry>()
+        if (request.picked) {
+            val items = JSONArray(state.pickedFile.readText())
+            for (i in 0 until items.length()) entries += entry(items.getJSONObject(i))
+            log("Restoring ${count(entries.size, "file")} from ${request.sourceName}'s backup")
+        } else {
+            log("Restoring ${request.sourceName}'s backup")
+            progress(Progress("Reading the backup's file list…"))
+        }
         var after: String? = null
-        do {
+        if (!request.picked) do {
             checkCancelled()
             val page = api.restoreManifest(request.sourceId, request.categories, after, request.includeDeleted)
             val items = page.getJSONArray("items")
-            for (i in 0 until items.length()) {
-                val o = items.getJSONObject(i)
-                val small = o.optJSONObject("small")
-                entries += Entry(o.getString("path"), o.getString("category"), o.getLong("size"),
-                    (o.getDouble("mtime") * 1000).toLong(), o.getString("sha256"),
-                    small?.getString("sha256"), small?.optLong("size") ?: 0,
-                    small?.optBoolean("available", true) ?: false)
-            }
+            for (i in 0 until items.length()) entries += entry(items.getJSONObject(i))
             after = if (page.isNull("next")) null else page.getString("next")
         } while (after != null)
 
@@ -153,8 +153,8 @@ class RestoreEngine(
         if (apps.isNotEmpty()) prepareApps(api, apps)
 
         val parts = mutableListOf<String>()
-        if (restored > 0) parts += "Restored $restored files (${formatBytes(restoredBytes)})"
-        if (alreadyHere > 0) parts += "$alreadyHere were already here"
+        if (restored > 0) parts += "Restored ${count(restored, "file")} (${formatBytes(restoredBytes)})"
+        if (alreadyHere > 0) parts += "$alreadyHere ${if (alreadyHere == 1) "was" else "were"} already here"
         if (failed > 0) parts += "$failed could not be restored"
         val appsReady = state.pendingApps.length()
         if (appsReady > 0) parts += "$appsReady app${if (appsReady == 1) "" else "s"} ready to reinstall"
@@ -163,6 +163,16 @@ class RestoreEngine(
         log(summary)
         return summary
     }
+
+    private fun entry(o: JSONObject): Entry {
+        val small = o.optJSONObject("small")
+        return Entry(o.getString("path"), o.getString("category"), o.getLong("size"),
+            (o.getDouble("mtime") * 1000).toLong(), o.getString("sha256"),
+            small?.getString("sha256"), small?.optLong("size") ?: 0,
+            small?.optBoolean("available", true) ?: false)
+    }
+
+    private fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
 
     private fun useSmall(e: Entry) = request.smallVideos && e.category == Category.VIDEOS.key && e.smallSha != null &&
         e.smallAvailable

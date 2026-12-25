@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -20,7 +21,7 @@ from .certgen import ensure_certificate
 from .check import Checker
 from .config import ConfigStore, Paths
 from .db import Database, EventLog
-from .link import LinkManager
+from .link import LinkManager, unique_path
 from .storage import Mirror, Storage, StorageError, device_relative_path, phone_path_parts, safe_component
 from .transcode import Transcoder, sha256_file
 
@@ -89,6 +90,8 @@ class HomeboundCore:
         self._hashers: dict[str, tuple] = {}   # upload id -> (sha256 object, bytes hashed)
         self.active_sessions: dict[str, dict] = {}
         self._other_copy_noted: dict[tuple, float] = {}
+        self._browse_noted: dict[tuple, float] = {}
+        self._save_lock = threading.Lock()
 
     # ================================================================ lifecycle
     def start(self) -> None:
@@ -451,7 +454,6 @@ class HomeboundCore:
             try:
                 os.link(src, dst)
             except OSError:
-                import shutil
                 shutil.copy2(src, dst)
         except (OSError, StorageError):
             return False
@@ -788,18 +790,22 @@ class HomeboundCore:
         if not after:
             whose = "its own" if src["id"] == dev["id"] else f"{src['name']}'s"
             self.events.log(f"'{dev['name']}' is restoring {whose} backup", device_id=dev["id"])
+        items, more = self._restore_items(
+            f"f.device_id=? AND (f.deleted_on_device=0 OR ?) AND f.path > ? AND f.category IN ({','.join('?' * len(cats))})",
+            (src["id"], int(bool(include_deleted)), after, *cats), "f.path", limit)
+        return {"items": items, "next": items[-1]["path"] if more else None}
+
+    def _restore_items(self, where: str, args: tuple, order: str, limit: int, offset: int = 0) -> tuple[list[dict], bool]:
+        """Backed-up files the way the phone needs them to fetch and check them, and whether there are more."""
         rows = self.db.query(
-            f"SELECT f.path, f.category, f.size, f.mtime, f.sha256, t.out_sha256, t.out_size, t.location_id AS t_loc, "
-            f"t.out_rel FROM files f LEFT JOIN transcodes t ON t.device_id=f.device_id AND t.orig_sha256=f.sha256 "
-            f"AND t.state IN ('done','delivered') "
-            f"WHERE f.device_id=? AND (f.deleted_on_device=0 OR ?) AND f.path > ? "
-            f"AND f.category IN ({','.join('?' * len(cats))}) ORDER BY f.path LIMIT ?",
-            (src["id"], int(bool(include_deleted)), after, *cats, limit + 1))
-        more = len(rows) > limit
+            "SELECT f.path, f.category, f.size, f.mtime, f.sha256, f.deleted_on_device, t.out_sha256, t.out_size, "
+            "t.location_id AS t_loc, t.out_rel FROM files f LEFT JOIN transcodes t ON t.device_id=f.device_id "
+            f"AND t.orig_sha256=f.sha256 AND t.state IN ('done','delivered') WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+            (*args, limit + 1, offset))
         items = []
         for r in rows[:limit]:
             item = {"path": r["path"], "category": r["category"], "size": r["size"], "mtime": r["mtime"],
-                    "sha256": r["sha256"], "small": None}
+                    "sha256": r["sha256"], "deleted": bool(r["deleted_on_device"]), "small": None}
             if r["out_sha256"]:
                 # "available": the PC still has the phone-sized copy.  Even when it doesn't, the phone
                 # can tell that a file it has is that copy (and needn't download the original).
@@ -809,7 +815,79 @@ class HomeboundCore:
                     have = False
                 item["small"] = {"sha256": r["out_sha256"], "size": r["out_size"], "available": have}
             items.append(item)
-        return {"items": items, "next": items[-1]["path"] if more else None}
+        return items, len(rows) > limit
+
+    def browse(self, source_id: str, path: str = "", search: str = "", only_deleted: bool = False,
+               categories: list[str] | None = None, offset: int = 0, limit: int = 500) -> dict:
+        """What is in one folder of a phone's backup, newest files first.  With `search`: the files in it and below
+        whose path contains every word.  only_deleted: just what is no longer on the phone."""
+        cats = [c for c in categories or [] if c in CATEGORIES] or list(CATEGORIES)
+        limit, offset = max(1, min(int(limit), 1000)), max(0, int(offset))
+        where, args = f"f.device_id=? AND f.category IN ({','.join('?' * len(cats))})", [source_id, *cats]
+        if only_deleted:
+            where += " AND f.deleted_on_device=1"
+        prefix = path.strip("/") + "/" if path.strip("/") else ""
+        if prefix:
+            where += " AND f.path >= ? AND f.path < ?"
+            args += [prefix, prefix[:-1] + "0"]  # "0" comes right after "/"
+        words = search.split()
+        for w in words:
+            where += " AND f.path LIKE ? ESCAPE '!'"
+            args.append("%" + re.sub(r"([!%_])", r"!\1", w) + "%")
+        folders = []
+        if not words:
+            rest = f"substr(f.path, {len(prefix) + 1})"
+            if not offset:
+                folders = [{"name": r["name"], "path": prefix + r["name"], "files": r["n"], "bytes": r["bytes"]}
+                           for r in self.db.query(
+                               f"SELECT substr({rest}, 1, instr({rest}, '/') - 1) AS name, COUNT(*) AS n, SUM(f.size) AS bytes "
+                               f"FROM files f WHERE {where} AND instr({rest}, '/') > 0 GROUP BY 1 "
+                               "ORDER BY 1 COLLATE NOCASE", tuple(args))]
+            where += f" AND instr({rest}, '/') = 0"
+        files, more = self._restore_items(where, tuple(args), "f.mtime DESC, f.path", limit, offset)
+        return {"folders": folders, "files": files, "more": more}
+
+    def restore_browse(self, dev: dict, source_id: str, path: str, search: str, only_deleted: bool,
+                       categories: list[str], offset: int, limit: int) -> dict:
+        """`browse` for a phone, if it may restore that backup."""
+        src = self._restore_source(dev, source_id)
+        key, now = (dev["id"], src["id"]), time.time()
+        if now - self._browse_noted.get(key, 0) > 3600:
+            self._browse_noted[key] = now
+            whose = "its own" if src["id"] == dev["id"] else f"{src['name']}'s"
+            self.events.log(f"'{dev['name']}' is looking through {whose} backup", device_id=dev["id"])
+        return self.browse(src["id"], path, search, only_deleted, categories, offset, limit)
+
+    def _good_copy(self, device_id: str, path: str) -> tuple[dict, Path]:
+        """A backed-up file and where to read it, after reading it completely to be sure that it is right."""
+        dev = self.db.one("SELECT * FROM devices WHERE id=?", (device_id,))
+        if not dev:
+            raise ApiError(404, "unknown_device", "That backup no longer exists on the PC.")
+        file = self.restore_file(dict(dev), device_id, path, small=False, verify=True)
+        return dict(self.db.one("SELECT * FROM files WHERE device_id=? AND path=?", (device_id, path))), file
+
+    def save_copy(self, device_id: str, path: str, folder: Path | None = None) -> Path:
+        """Copies one backed-up file to Downloads (or `folder`) on this PC.  Slow for big files."""
+        row, file = self._good_copy(device_id, path)
+        folder = folder or self.link.folder()
+        if shutil.disk_usage(folder).free < row["size"] + (100 << 20):
+            raise ApiError(507, "disk_full", "There is not enough free space on this PC.")
+        with self._save_lock:
+            dest = unique_path(folder, path.rsplit("/", 1)[-1])
+            part = dest.with_name(dest.name + ".part")
+            part.touch()
+        try:
+            shutil.copy2(file, part)
+            os.replace(part, dest)
+        finally:
+            part.unlink(missing_ok=True)
+        return dest
+
+    def put_back(self, device_id: str, path: str) -> dict:
+        """Sends one backed-up file to the connected phone, into the folder where it was."""
+        row, file = self._good_copy(device_id, path)
+        folder, _, name = path.rpartition("/")
+        return self.link.offer_file(device_id, file, folder, name=name, mtime=row["mtime"], sha256=row["sha256"])
 
     def restore_file(self, dev: dict, source_id: str, path: str, small: bool, verify: bool = False) -> Path:
         """Where to read a backed-up file from.  When the drive it was stored on is gone, or the file there is
