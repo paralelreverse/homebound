@@ -5,6 +5,46 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+## 1.3.0 (2026-12-24)
+
+By claude. 1.2.0 was never published, so this is also the first download with the new name and the phone link: messages,
+notifications, calls, files, clipboard, music and "find my phone" on the PC (see 1.2.0 below).
+
+**Fixed after reading all new code once more** (claude)
+- Phone: a video that was edited or deleted while its small copy was being downloaded would have been overwritten by it.
+- Phone: when the connection broke right after a video was swapped, the PC never learned that it was, and threw its small copy away.
+- Phone: files that a backup leaves out, such as hidden ones after switching them off, were reported as deleted.
+- Phone: a picture message could be missing when paging back through a conversation. After one of several problems was
+  solved, the warning about the others disappeared.
+- PC: text typed in one conversation stayed in the field when another was opened, and could be sent to the wrong person.
+- PC: with two phones paired, choosing the other one left the first one's conversation and folder on screen.
+- PC: two numbers with the same last seven digits counted as the same person.
+- PC: a file the phone stopped fetching was shown as "being sent" forever, and an interrupted backup as "Backing up now".
+  A phone that left during a transfer was logged as a server error.
+- PC: "Your phone is ringing" was shown even when the phone had refused.
+
+**Tested**
+- 3 new server tests; all 66 pass. The desktop test types a text, opens another conversation, presses Enter there (nothing
+  is sent), and finds the text again in the first one.
+- Android 16 emulator against the real server: a 4K video edited during the download stayed as it was; a swap the PC didn't
+  hear of was reported at the next backup; a hidden file wasn't reported as deleted, a really deleted photo was.
+- **Not tested:** real phones, choosing between two phones on a real desktop, and the changed warning after one of several
+  problems is solved.
+
+**Safe group messages** (claude)
+- A group message looked like a conversation with one of its members, and a reply went only to that person. The PC now shows
+  everybody in the group and who wrote each message. It doesn't send replies to a group, and says why.
+- "Write to One…" opens the conversation with one member alone.
+- A conversation whose last message was a picture message sent from the phone could show the user's own number, so a reply
+  from the PC went to the user.
+
+**Tested**
+- The desktop test opens a group, types there (nothing is sent) and opens the list of members.
+- Android 16 emulator against the real server, with a group and a contact put into its messages: members, senders, and a
+  text to one member that stays out of the group. Repeated with a test build that can't read Android's list of members.
+- **Not tested:** real phones, a group message that really arrived, Samsung's and other makers' message tables. Where the
+  list of members can't be read, the user's own number may be shown as a member.
+
 **Recognise a phone that is paired again** (claude)
 - After reinstalling the app, or after "Unpair", the PC took the same phone for a new one and stored everything a second time.
   Now its backup continues in the same folder. "Unpair" on the PC sets the list of its files aside instead of deleting it.

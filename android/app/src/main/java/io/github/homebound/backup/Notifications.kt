@@ -95,6 +95,8 @@ class Notifications(private val ctx: Context) {
         NotificationManagerCompat.from(ctx).notify(ID_WARNING, n)
     }
 
+    fun warningShown() = ctx.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == ID_WARNING }
+
     fun cancelWarning() = NotificationManagerCompat.from(ctx).cancel(ID_WARNING)
 
     @SuppressLint("MissingPermission")

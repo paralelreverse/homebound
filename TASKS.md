@@ -26,7 +26,7 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 
 - [ ] `link-mount`: show the phone as a drive in the file manager.
 - [ ] `link-remote`: use the phone as touchpad, keyboard and remote for the PC's music.
-- [ ] `link-mms`: show pictures in messages, and send them.
+- [ ] `link-mms`: show pictures in messages, and send them. Also answer a group (that is a picture message to several people).
 - [ ] `gadgetbridge`: watches and bands (steps, heart rate, battery) on the PC. The user's idea. Gadgetbridge is
       AGPL-3.0 and very large: start by reading its exported data next to it, not by merging its code.
 

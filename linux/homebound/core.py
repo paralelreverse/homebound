@@ -277,8 +277,10 @@ class HomeboundCore:
             d["saved_on_phone"] = self.db.one(
                 "SELECT COALESCE(SUM(orig_size - out_size),0) AS s FROM transcodes "
                 "WHERE device_id=? AND state='delivered'", (d["id"],))["s"]
-            d["active"] = d["id"] in self.active_sessions
-            d["session"] = self.active_sessions.get(d["id"])
+            s = self.active_sessions.get(d["id"])
+            # A phone that left in the middle says no goodbye.  It waits up to half an hour for videos without a word.
+            d["active"] = bool(s) and time.time() - s["touched"] < 40 * 60
+            d["session"] = s if d["active"] else None
             d.pop("key_hash", None)
             d["recognisable"] = bool(d.pop("phone_key", None))  # its backup can continue after unpairing
             out.append(d)

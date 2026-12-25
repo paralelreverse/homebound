@@ -328,7 +328,9 @@ class BackupEngine(
             .map { it.key }.toSet()
         val mounted = Volumes.list(ctx).map { it.id + "/" }
         val seen = files.mapTo(HashSet()) { it.path }
-        val missing = index.missingFrom(seen, cats).filter { p -> mounted.any { p.startsWith(it) } }
+        // Not being in the scan isn't enough: hidden files may just have been switched off, or a folder couldn't be read.
+        val missing = index.missingFrom(seen, cats).filter { p ->
+            mounted.any { p.startsWith(it) } && Volumes.fileFor(ctx, p)?.exists() == false }
         if (missing.isEmpty()) return
         missing.chunked(1000).forEach { api.reportDeleted(it) }
         index.remove(missing)
@@ -397,15 +399,20 @@ class BackupEngine(
             api.transcodeDiscard(sha)                               // deleted on the phone meanwhile
             return
         }
-        val entry = index.get(path)
-        val sameAsBackedUp = entry != null && entry.sha256 == sha && entry.size == file.length() &&
-            entry.mtime == file.lastModified()
-        if (!sameAsBackedUp && sha256File(file, cancelled) != sha) {
+        val size = file.length()
+        val mtime = file.lastModified()
+        val content = index.cachedHash(path, size, mtime)?.takeIf { it == sha || it == outSha } ?: sha256File(file, cancelled)
+        if (content == outSha) {                                    // swapped earlier, but the PC didn't hear of it
+            index.put(path, Category.VIDEOS.key, size, mtime, outSha, LocalIndex.STATE_REPLACED, sha)
+            api.transcodeReplaced(sha)
+            return
+        }
+        if (content != sha) {
             api.transcodeDiscard(sha)                               // the video was edited after the backup
             return
         }
         val keepDays = settings.replaceAfterDays
-        if (keepDays > 0 && System.currentTimeMillis() - file.lastModified() < keepDays * 86_400_000L) return
+        if (keepDays > 0 && System.currentTimeMillis() - mtime < keepDays * 86_400_000L) return
         val dir = file.parentFile ?: return
         if (dir.usableSpace < outSize + 64L * 1024 * 1024) {
             log("Not enough free space to swap ${file.name}")
@@ -426,7 +433,12 @@ class BackupEngine(
             log("Small copy of ${file.name} was damaged in transfer; will retry")
             return
         }
-        val mtime = file.lastModified()
+        // The download takes a while: never write over a video that was edited or deleted meanwhile.
+        if (!file.exists() || file.length() != size || file.lastModified() != mtime) {
+            tmp.delete()
+            log("${file.name} changed on this phone meanwhile, so it stays as it is")
+            return
+        }
         if (!tmp.renameTo(file)) {
             FileInputStream(tmp).use { input ->
                 FileOutputStream(file).use { out -> input.copyTo(out, 1 shl 20); out.fd.sync() }

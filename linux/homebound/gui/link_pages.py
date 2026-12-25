@@ -10,7 +10,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from ..link import LinkError
+from ..link import LinkError, same_number
 from .window import Section, action_row, human, when
 
 FEATURE_NAMES = {"notifications": "notifications", "messages": "text messages", "calls": "calls", "files": "files",
@@ -158,7 +158,9 @@ class OverviewPage(LinkPage):
         self.stack.add_named(page, "content")
 
     def _ring(self):
-        self.ask("ring", on=True)
+        self.ask("ring", lambda _r: self._ringing(), on=True)
+
+    def _ringing(self):
         dlg = Adw.AlertDialog(heading="Your phone is ringing", body="It stops by itself after a minute.")
         dlg.add_response("stop", "Found It")
         dlg.connect("response", lambda *_: self.ask("ring", on=False))
@@ -250,6 +252,8 @@ class MessagesPage(LinkPage):
         self.oldest = None
         self.contacts: list[dict] | None = None
         self.sending: tuple | None = None    # (number, text, key, time) of a text the phone hasn't confirmed to have
+        self.device: str | None = None       # the phone these conversations are from
+        self.drafts: dict[str, str] = {}     # number -> text that was typed but not sent
 
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.list.connect("row-activated", lambda _l, row: self.open(row.thread))
@@ -267,14 +271,27 @@ class MessagesPage(LinkPage):
         self.entry.connect("activate", lambda *_: self._send())
         self.send_button = Gtk.Button(label="Send", css_classes=["suggested-action"])
         self.send_button.connect("clicked", lambda *_: self._send())
-        bottom = Gtk.Box(spacing=8, margin_top=8, margin_bottom=12, margin_start=16, margin_end=16)
-        bottom.append(self.entry)
-        bottom.append(self.send_button)
+        write = Gtk.Box(spacing=8)
+        write.append(self.entry)
+        write.append(self.send_button)
+        # A text can only go to one person.  In a group the others wouldn't see it, so it can't be written here.
+        group = Gtk.Box(spacing=8)
+        self.group_note = label("", "dim-label", wrap=True, xalign=0, hexpand=True)
+        self.members = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.members.connect("row-activated", lambda _l, row: (self.one.popdown(), self._write_to(row.person)))
+        popover = Gtk.Popover(child=Gtk.ScrolledWindow(child=self.members, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                       propagate_natural_height=True, max_content_height=300))
+        self.one = Gtk.MenuButton(label="Write to One…", popover=popover, valign=Gtk.Align.CENTER)
+        group.append(self.group_note)
+        group.append(self.one)
+        self.bottom = Gtk.Stack(vhomogeneous=False, margin_top=8, margin_bottom=12, margin_start=16, margin_end=16)
+        self.bottom.add_named(write, "write")
+        self.bottom.add_named(group, "group")
         talk = Adw.ToolbarView()
         # In a narrow window this bar also gets the button back to the conversations.
         talk.add_top_bar(Adw.HeaderBar(title_widget=self.title, show_start_title_buttons=False, show_end_title_buttons=False))
         talk.set_content(self.scroller)
-        talk.add_bottom_bar(bottom)
+        talk.add_bottom_bar(self.bottom)
         self.right = Gtk.Stack(hexpand=True)
         self.right.add_named(Adw.StatusPage(icon_name=self.icon, title="Choose a conversation"), "empty")
         self.right.add_named(talk, "talk")
@@ -286,6 +303,13 @@ class MessagesPage(LinkPage):
 
     def load(self):
         self.contacts = None
+        if self.device != self.win.device_id:  # another phone: nothing on screen belongs to it
+            self.device, self.current, self.threads, self.drafts = self.win.device_id, None, [], {}
+            self.entry.set_text("")
+            clear(self.list)
+            clear(self.bubbles)
+            self.right.set_visible_child_name("empty")
+            self.split.set_show_content(False)
         self.ask("sms.threads", self._on_threads)
 
     def changed(self):
@@ -318,16 +342,36 @@ class MessagesPage(LinkPage):
                 self.list.select_row(row)
         # A conversation started here has no number until its first message exists.
         if self.current and self.current["id"] is None:
-            digits = "".join(c for c in self.current["number"] if c.isdigit())[-7:]
-            for t in self.threads:
-                if digits and "".join(c for c in t["number"] if c.isdigit()).endswith(digits):
-                    self.open(t)
-                    break
+            t = self._thread_with(self.current["number"])
+            if t:
+                self.current["number"] = t["number"]  # maybe written differently; keeps what is being typed
+                self.open(t)
+
+    def _thread_with(self, number: str) -> dict | None:
+        """The conversation with this person alone."""
+        return next((t for t in self.threads if same_number(t["number"], number)), None)
+
+    def _write_to(self, person: dict):
+        self.open(self._thread_with(person["number"]) or {"id": None, **person})
 
     def open(self, t: dict):
+        # What was typed stays with its conversation; it must not go to the next person.
+        if self.current and self.current["number"]:
+            self.drafts[self.current["number"]] = self.entry.get_text()
         self.current = t
+        self.entry.set_text(self.drafts.pop(t["number"], ""))
+        group = t.get("group") or []
         self.title.set_label(t["name"] or t["number"] or "Unknown")
-        self.title.set_tooltip_text(t["number"])
+        self.title.set_tooltip_text("\n".join(f"{p['name']} {p['number']}".strip() for p in group) or t["number"])
+        self.group_note.set_label(f"This group has {len(group)} other people. Please answer on the phone: from here, only one "
+                                  "of them would get your text.")
+        clear(self.members)
+        for p in group:
+            row = Gtk.ListBoxRow(child=label(p["name"] or p["number"], xalign=0, margin_top=8, margin_bottom=8,
+                                             margin_start=8, margin_end=8))
+            row.person = p
+            self.members.append(row)
+        self.bottom.set_visible_child_name("group" if group else "write")
         self.entry.set_sensitive(bool(t["number"]))
         self.right.set_visible_child_name("talk")
         self.split.set_show_content(True)
@@ -370,6 +414,8 @@ class MessagesPage(LinkPage):
     def _bubble(self, m: dict):
         side = Gtk.Align.END if m["sent"] else Gtk.Align.START
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, halign=side)
+        if m.get("from"):
+            box.append(label(m["from"], "caption-heading", "dim-label", halign=side))
         text = label(m["text"], "card", "bubble", *(["sent"] if m["sent"] else []), wrap=True, xalign=0, selectable=True,
                      max_width_chars=46, halign=side)
         text.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -393,9 +439,15 @@ class MessagesPage(LinkPage):
         text = self.entry.get_text().strip()
         if not text or not self.current or not self.current["number"]:
             return
+        number = self.current["number"]
         self.entry.set_sensitive(False)
 
         def done(error):
+            here = self.current and self.current["number"] == number
+            if not here:                     # another conversation was opened meanwhile
+                if not error:
+                    self.drafts.pop(number, None)
+                return
             self.entry.set_sensitive(True)
             self.entry.grab_focus()
             if not error:
@@ -422,7 +474,7 @@ class MessagesPage(LinkPage):
         def show(r=None):
             if r is not None:
                 self.contacts = r.get("contacts", [])
-            ContactDialog(self.contacts, lambda c: self.open({"id": None, **c})).present(self.win)
+            ContactDialog(self.contacts, self._write_to).present(self.win)
         if self.contacts is None:
             self.ask("contacts", show)
         else:
@@ -597,6 +649,7 @@ class FilesPage(LinkPage):
     def __init__(self, win):
         super().__init__(win)
         self.path = ""
+        self.device: str | None = None       # the phone this folder is on
         self.names = {"": "Phone"}
         self.up = icon_button("go-up-symbolic", "Up", self._up)
         self.where = label("", "heading", ellipsize=Pango.EllipsizeMode.START, hexpand=True, xalign=0)
@@ -615,6 +668,9 @@ class FilesPage(LinkPage):
         self.stack.add_named(view, "content")
 
     def load(self):
+        if self.device != self.win.device_id:
+            self.device, self.path = self.win.device_id, ""
+            clear(self.list)
         self.go(self.path)
 
     def _up(self):

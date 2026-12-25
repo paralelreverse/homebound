@@ -37,10 +37,37 @@ object Texts {
         return JSONObject().put("contacts", out)
     }
 
+    /** Who takes part in the conversations (all, or one), without the user. Empty where a maker changed these tables. */
+    private fun people(ctx: Context, thread: Long? = null): Map<Long, List<String>> = runCatching {
+        val address = HashMap<String, String>()
+        ctx.contentResolver.query(Uri.parse("content://mms-sms/canonical-addresses"), null, null, null, null)?.use { c ->
+            val id = c.getColumnIndexOrThrow("_id")
+            val value = c.getColumnIndexOrThrow("address")
+            while (c.moveToNext()) address[c.getString(id)] = c.getString(value).orEmpty()
+        }
+        val out = HashMap<Long, List<String>>()
+        ctx.contentResolver.query(Uri.parse("content://mms-sms/conversations?simple=true"), arrayOf("_id", "recipient_ids"),
+            thread?.let { "_id=$it" }, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val ids = c.getString(1).orEmpty().split(' ').filter { it.isNotEmpty() }
+                val list = ids.mapNotNull { address[it] }.filter { it.isNotEmpty() }
+                if (list.isNotEmpty() && list.size == ids.size) out[c.getLong(0)] = list
+            }
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    /** For threads that [people] doesn't know: a picture or group message to several people. A received one also lists the user's own number. */
+    private fun groupOf(ctx: Context, mms: Long, sent: Boolean): List<String>? {
+        val (from, to) = mmsPeople(ctx, mms)
+        return if (to.size > 1) (listOf(if (sent) "" else from) + to).filter { it.isNotEmpty() }.distinct() else null
+    }
+
     /** The newest conversations. Works from the message tables: the "threads" view differs between makers. */
     fun threads(ctx: Context): JSONObject {
         class T(val date: Long, val text: String, val address: String, val state: String, var unread: Int)
         val threads = LinkedHashMap<Long, T>()
+        val members = HashMap(people(ctx))
         ctx.contentResolver.query(Sms.CONTENT_URI, arrayOf(Sms.THREAD_ID, Sms.DATE, Sms.BODY, Sms.ADDRESS, Sms.TYPE, Sms.READ),
             "${Sms.TYPE}<>${Sms.MESSAGE_TYPE_DRAFT}", null, "${Sms.DATE} DESC")?.use { c ->
             while (c.moveToNext() && (threads.size < 100 || c.position < 3000)) {
@@ -57,9 +84,11 @@ object Texts {
                 val thread = c.getLong(0)
                 val date = c.getLong(1) * 1000
                 val old = threads[thread]
-                if (old != null && old.date >= date) continue
                 val id = c.getLong(2)
-                threads[thread] = T(date, mmsText(ctx, id), old?.address?.ifEmpty { null } ?: mmsAddress(ctx, id),
+                val sent = c.getInt(3) != Mms.MESSAGE_BOX_INBOX
+                if (thread !in members) members[thread] = groupOf(ctx, id, sent).orEmpty()
+                if (old != null && old.date >= date) continue
+                threads[thread] = T(date, mmsText(ctx, id), old?.address?.ifEmpty { null } ?: mmsAddress(ctx, id, sent),
                     mmsState(c.getInt(3)), old?.unread ?: 0)
             }
         }
@@ -71,8 +100,18 @@ object Texts {
         }
         val names = HashMap<String, String>()
         return JSONObject().put("threads", JSONArray(threads.entries.sortedByDescending { it.value.date }.take(100).map { (id, t) ->
-            JSONObject().put("id", id).put("number", t.address).put("date", t.date).put("text", t.text.take(200))
-                .put("name", names.getOrPut(t.address) { name(ctx, t.address) }).put("sent", t.state.isNotEmpty()).put("state", t.state).put("unread", t.unread)
+            fun nameOf(number: String) = names.getOrPut(number) { name(ctx, number) }
+            val all = members[id].orEmpty()
+            val o = JSONObject().put("id", id).put("date", t.date).put("text", t.text.take(200))
+                .put("sent", t.state.isNotEmpty()).put("state", t.state).put("unread", t.unread)
+            if (all.size > 1) {
+                // No number: a reply to it would reach only one of them. (PCs before 1.3 then don't let the user write.)
+                o.put("number", "").put("name", all.joinToString(", ") { nameOf(it).ifEmpty { it } })
+                    .put("group", JSONArray(all.map { JSONObject().put("number", it).put("name", nameOf(it)) }))
+            } else {
+                val number = all.firstOrNull() ?: t.address
+                o.put("number", number).put("name", nameOf(number))
+            }
         }))
     }
 
@@ -97,10 +136,19 @@ object Texts {
     /** One page of a conversation, oldest first; [before] is the date of the oldest message already shown. */
     fun messages(ctx: Context, thread: Long, before: Long): JSONObject {
         val list = ArrayList<JSONObject>()
-        ctx.contentResolver.query(Sms.CONTENT_URI, arrayOf(Sms.DATE, Sms.BODY, Sms.TYPE), "${Sms.THREAD_ID}=? AND ${Sms.DATE}<? AND ${Sms.TYPE}<>${Sms.MESSAGE_TYPE_DRAFT}",
+        // In a group, say who wrote each message.
+        val all = people(ctx, thread)[thread]
+        val names = HashMap<String, String>()
+        fun JSONObject.putFrom(group: Boolean, number: () -> String): JSONObject {
+            if (!group || getBoolean("sent")) return this
+            val from = number()
+            return put("from", names.getOrPut(from) { name(ctx, from) }.ifEmpty { from })
+        }
+        ctx.contentResolver.query(Sms.CONTENT_URI, arrayOf(Sms.DATE, Sms.BODY, Sms.TYPE, Sms.ADDRESS), "${Sms.THREAD_ID}=? AND ${Sms.DATE}<? AND ${Sms.TYPE}<>${Sms.MESSAGE_TYPE_DRAFT}",
             arrayOf("$thread", "$before"), "${Sms.DATE} DESC")?.use { c ->
             while (c.moveToNext() && c.position < PAGE) list += JSONObject().put("date", c.getLong(0))
                 .put("text", c.getString(1).orEmpty()).putState(smsState(c.getInt(2)))
+                .putFrom(all != null && all.size > 1) { c.getString(3).orEmpty() }
         }
         // Texts sent for the PC: add the ones Android hasn't stored yet, and why others failed.
         val oldest = if (list.size >= PAGE) list.last().getLong("date") else 0
@@ -116,10 +164,11 @@ object Texts {
                 list += JSONObject().put("date", o.date).put("text", o.text).putState(o.shown, o.shownError)
             }
         }
-        ctx.contentResolver.query(Mms.CONTENT_URI, arrayOf(Mms.DATE, Mms._ID, Mms.MESSAGE_BOX), "${Mms.THREAD_ID}=? AND ${Mms.DATE}<? AND ${Mms.MESSAGE_BOX}<>${Mms.MESSAGE_BOX_DRAFTS}",
-            arrayOf("$thread", "${before / 1000}"), "${Mms.DATE} DESC")?.use { c ->
+        ctx.contentResolver.query(Mms.CONTENT_URI, arrayOf(Mms.DATE, Mms._ID, Mms.MESSAGE_BOX), "${Mms.THREAD_ID}=? AND ${Mms.DATE}<=? AND ${Mms.MESSAGE_BOX}<>${Mms.MESSAGE_BOX_DRAFTS}",
+            arrayOf("$thread", "${(before - 1) / 1000}"), "${Mms.DATE} DESC")?.use { c ->
             while (c.moveToNext() && c.position < PAGE) list += JSONObject().put("date", c.getLong(0) * 1000)
                 .put("text", mmsText(ctx, c.getLong(1))).putState(mmsState(c.getInt(2))).put("mms", true)
+                .putFrom(if (all != null) all.size > 1 else groupOf(ctx, c.getLong(1), sent = false) != null) { mmsPeople(ctx, c.getLong(1)).first }
         }
         list.sortByDescending { it.getLong("date") }
         return JSONObject().put("messages", JSONArray(list.take(PAGE).reversed())).put("more", list.size >= PAGE)
@@ -139,14 +188,22 @@ object Texts {
         return texts.joinToString("\n")
     }
 
-    private fun mmsAddress(ctx: Context, id: Long): String =
+    /** The other person. In a sent message, "from" is the user. */
+    private fun mmsAddress(ctx: Context, id: Long, sent: Boolean): String =
+        mmsPeople(ctx, id).let { (from, to) -> if (sent) to.firstOrNull().orEmpty() else from.ifEmpty { to.firstOrNull().orEmpty() } }
+
+    /** Who sent it (empty: this phone) and who got it. */
+    private fun mmsPeople(ctx: Context, id: Long): Pair<String, List<String>> {
+        var from = ""
+        val to = ArrayList<String>()
         ctx.contentResolver.query(Uri.parse("content://mms/$id/addr"), arrayOf("address", "type"), null, null, null)?.use { c ->
-            var found = ""
-            // 137 = from, 151 = to
             while (c.moveToNext()) {
                 val a = c.getString(0).orEmpty()
-                if (a.isNotEmpty() && a != "insert-address-token" && (found.isEmpty() || c.getInt(1) == 137)) found = a
+                // 137 = from, 151 = to, 130 = cc, 129 = bcc
+                if (a.isEmpty() || a == "insert-address-token") continue
+                if (c.getInt(1) == 137) from = a else to += a
             }
-            found
-        }.orEmpty()
+        }
+        return from to to.distinct()
+    }
 }
