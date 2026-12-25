@@ -88,7 +88,9 @@ click 330 375 3; asked '"picture": "14"'; asked '"picture": "gone"'; shot 5h-pic
 click 620 300 2; asked '"size": 1600'; shot 5i-picture; xdotool key Tab; sleep 0.3; xdotool key Return; sleep 2; shot 5j-picture-saved
 saved=$(find "$HOME" -name 'Picture 20*.png' 2>/dev/null | head -1); [ -n "$saved" ] || fail "the picture was not saved"
 xdotool key Escape; sleep 1; click 330 215 2; shot 5k-picture-closed; click 518 766 3; shot 5k-choose-picture
-xdotool type --delay 40 "$saved"; sleep 1; xdotool key Return; sleep 2; shot 5l-picture-chosen
+# GTK's dialog first only shows the folder: click the picture, then "Open"
+xdotool type --delay 40 "$saved"; sleep 1; xdotool key Return; sleep 2; shot 5k-file-found
+click 430 337 1; click 864 600 2; shot 5l-picture-chosen
 xdotool type --delay 40 "Look"; xdotool key Return; asked '"text": "Look"'; sleep 4; shot 5m-picture-not-sent
 click 913 712 4; shot 5n-picture-sent; [ "$(grep -c '"mms.send"' "$OUT/asked.txt")" = 2 ] || fail "Try Again did not send the picture again"
 grep -q "didn't arrive" "$OUT/gui.log" && fail "the phone got a damaged picture"
