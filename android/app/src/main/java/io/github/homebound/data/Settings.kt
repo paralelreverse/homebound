@@ -3,6 +3,7 @@ package io.github.homebound.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import io.github.homebound.link.LinkFeature
 
 /** Backup categories. Keys match the PC side. */
 enum class Category(val key: String, val label: String, val defaultOn: Boolean) {
@@ -47,11 +48,12 @@ class Settings(context: Context) {
         putString("fingerprint", fingerprint.lowercase()); putString("device_id", deviceId)
         putString("device_key", deviceKey); putString("hosts", hosts.joinToString(","))
         putInt("port", port); putInt("discovery_port", discoveryPort); putString("last_host", host)
+        putLong("paired_at", System.currentTimeMillis())
     }
 
     fun unpair() = p.edit {
         listOf("server_id", "server_name", "fingerprint", "device_id", "device_key", "hosts", "last_host",
-            "last_backup", "last_result").forEach { remove(it) }
+            "last_backup", "last_result", "last_error_at", "paired_at", "pc_warnings", "warnings_told", "compare_with_pc").forEach { remove(it) }
     }
 
     /** The user accepted the alpha notice; nothing is shown before that. */
@@ -80,6 +82,24 @@ class Settings(context: Context) {
         get() = p.getBoolean("include_hidden", false)
         set(v) = p.edit { putBoolean("include_hidden", v) }
 
+    /** Notifications when backups stop; the PC says after how many days (0 = never). */
+    var warnings: Boolean
+        get() = p.getBoolean("warnings", true)
+        set(v) = p.edit { putBoolean("warnings", v) }
+    var warnAfterDays: Int
+        get() = p.getInt("warn_after_days", 7)
+        set(v) = p.edit { putInt("warn_after_days", v) }
+
+    // -------------------------------------------------------------- phone link
+    var linkOn: Boolean
+        get() = p.getBoolean("link", true)
+        set(v) = p.edit { putBoolean("link", v) }
+    val linkActive get() = isPaired && alphaAccepted && linkOn
+    /** Something wants to know when the phone joins a Wi-Fi network. */
+    val wantsWifi get() = linkActive || (isPaired && autoBackup)
+    fun linkEnabled(f: LinkFeature) = p.getBoolean("link_${f.key}", true)
+    fun setLinkEnabled(f: LinkFeature, on: Boolean) = p.edit { putBoolean("link_${f.key}", on) }
+
     // ------------------------------------------------------------------ state
     /** Id of the Wi-Fi connection the trigger last saw; a different id means the phone (re)joined Wi-Fi. */
     var lastWifiNetwork: String
@@ -91,6 +111,31 @@ class Settings(context: Context) {
     var lastResult: String
         get() = p.getString("last_result", "")!!
         set(v) = p.edit { putString("last_result", v) }
+    var lastErrorAt: Long
+        get() = p.getLong("last_error_at", 0)
+        set(v) = p.edit { putLong("last_error_at", v) }
+    /** An earlier backup continues, and this app doesn't know what was in it (see BackupEngine.compareWithPc). */
+    var compareWithPc: Boolean
+        get() = p.getBoolean("compare_with_pc", false)
+        set(v) = p.edit { putBoolean("compare_with_pc", v) }
+    var pairedAt: Long
+        get() = p.getLong("paired_at", 0)
+        set(v) = p.edit { putLong("paired_at", v) }
+    /** Problems the PC reported at the last backup, as JSON (see Warnings). */
+    var pcWarnings: String
+        get() = p.getString("pc_warnings", "[]")!!
+        set(v) = p.edit { putString("pc_warnings", v) }
+    /** Which warnings the user was told about, and when. */
+    var warningsTold: String
+        get() = p.getString("warnings_told", "{}")!!
+        set(v) = p.edit { putString("warnings_told", v) }
+    /** The newest version the PC knows of, and the one the user was told about (see NewVersion). */
+    var latestVersion: String
+        get() = p.getString("latest_version", "")!!
+        set(v) = p.edit { putString("latest_version", v) }
+    var versionTold: String
+        get() = p.getString("version_told", "")!!
+        set(v) = p.edit { putString("version_told", v) }
     var lastAttempt: Long
         get() = p.getLong("last_attempt", 0)
         set(v) = p.edit { putLong("last_attempt", v) }

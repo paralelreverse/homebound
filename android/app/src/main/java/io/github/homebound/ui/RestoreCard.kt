@@ -54,6 +54,7 @@ import io.github.homebound.data.Category
 import io.github.homebound.restore.AppReinstaller
 import io.github.homebound.restore.CalendarRestore
 import io.github.homebound.restore.CallLogRestore
+import io.github.homebound.net.ServerApi
 import io.github.homebound.restore.RestoreEngine
 import io.github.homebound.restore.RestoreRequest
 import io.github.homebound.restore.RestoreState
@@ -71,7 +72,7 @@ private fun Context.startFirst(intents: List<Intent>) {
 
 /** "Restore from a backup": choose a backup, watch the restore, then finish the steps that need the user. */
 @Composable
-fun RestoreCard(serverName: String, tick: Int) {
+internal fun RestoreCard(serverName: String, tick: Int, onBrowse: (Source, ServerApi) -> Unit) {
     val ctx = LocalContext.current
     val state = remember { RestoreState(ctx) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -90,14 +91,16 @@ fun RestoreCard(serverName: String, tick: Int) {
                 else -> {
                     Text("Restore from a backup", style = MaterialTheme.typography.titleMedium)
                     Text("Setting up a new phone? Bring back photos, videos, music, files, messages, call log, " +
-                        "contacts, calendar and apps from a phone that was backed up to $serverName.",
+                        "contacts, calendar and apps from a phone that was backed up to $serverName. " +
+                        "Or get back single files, such as a photo you deleted.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = { choosing = true }) { Text("Choose a backup…") }
                 }
             }
         }
     }
-    if (choosing) RestoreChooser(serverName, onDismiss = { choosing = false }) { req ->
+    if (choosing) RestoreChooser(serverName, onDismiss = { choosing = false },
+        onBrowse = { source, api -> choosing = false; onBrowse(source, api) }) { req ->
         choosing = false
         RestoreWorker.startFiles(ctx, req)
         refresh++
@@ -178,7 +181,7 @@ private fun RestoreSteps(state: RestoreState, key: Int, onChanged: () -> Unit) {
             RestoreState.STEP_CALENDAR -> "Calendar" to "Added as separate “(restored)” calendars"
             RestoreState.STEP_CONTACTS -> "Contacts" to "Opens your Contacts app to import them"
             RestoreState.STEP_MESSAGES -> "Messages" to
-                "Android only lets the messaging app write messages, so Homebound becomes it for a moment. " +
+                "Android only lets the messaging app write messages, so Proto-link becomes it for a moment. " +
                 "Switch back afterwards."
             else -> "Apps" to state.pendingApps.length().let { n -> "$n app${if (n == 1) "" else "s"}. " } +
                 "Android asks you to confirm each one. " +
@@ -238,9 +241,9 @@ private fun RestoreSteps(state: RestoreState, key: Int, onChanged: () -> Unit) {
 
 // --------------------------------------------------------------- chooser
 
-private data class CatInfo(val files: Int, val bytes: Long, val deletedFiles: Int, val deletedBytes: Long)
+internal data class CatInfo(val files: Int, val bytes: Long, val deletedFiles: Int, val deletedBytes: Long)
 
-private data class Source(val id: String, val name: String, val model: String, val lastBackup: Double,
+internal data class Source(val id: String, val name: String, val model: String, val lastBackup: Double,
                           val thisPhone: Boolean, val allowed: Boolean, val categories: Map<String, CatInfo>,
                           val smallVideoBytes: Long)
 
@@ -257,9 +260,10 @@ private fun parseSource(o: JSONObject): Source {
 }
 
 @Composable
-private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onStart: (RestoreRequest) -> Unit) {
+private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onBrowse: (Source, ServerApi) -> Unit, onStart: (RestoreRequest) -> Unit) {
     val ctx = LocalContext.current
     var sources by remember { mutableStateOf<List<Source>?>(null) }
+    var api by remember { mutableStateOf<ServerApi?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<Source?>(null) }
     val selected = remember { mutableStateMapOf<String, Boolean>() }
@@ -269,8 +273,9 @@ private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onStart: (
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             runCatching {
-                val api = RestoreEngine.connect(ctx) ?: error("$serverName is not reachable. Connect to the same Wi-Fi.")
-                val arr = api.restoreSources().getJSONArray("sources")
+                val a = RestoreEngine.connect(ctx) ?: error("$serverName is not reachable. Connect to the same Wi-Fi.")
+                api = a
+                val arr = a.restoreSources().getJSONArray("sources")
                 (0 until arr.length()).map { parseSource(arr.getJSONObject(it)) }
             }.onSuccess { sources = it }.onFailure { error = it.message }
         }
@@ -312,6 +317,10 @@ private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onStart: (
                         }
                     }
                     else -> {
+                        if (RestoreEngine.FILE_CATEGORIES.any { k -> src.categories[k].let { it != null && it.files + it.deletedFiles > 0 } }) {
+                            OutlinedButton(onClick = { api?.let { onBrowse(src, it) } }) { Text("Choose single files…") }
+                            Text("Or bring back everything of a kind:", style = MaterialTheme.typography.bodySmall)
+                        }
                         for (c in Category.entries) {
                             val info = src.categories[c.key] ?: continue
                             val n = info.files + if (deleted) info.deletedFiles else 0

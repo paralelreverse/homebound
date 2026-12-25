@@ -3,14 +3,18 @@
   <id>io.github.homebound.Homebound</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>Homebound</name>
-  <summary>Back up your phone when you come home</summary>
+  <name>Proto-link</name>
+  <summary>The app that unites all of your devices</summary>
   <developer id="io.github.homebound">
-    <name>Homebound contributors</name>
+    <name>Proto-link contributors</name>
   </developer>
   <description>
     <p>
-      Pair your Android phone once. Every time it joins your home Wi-Fi it backs up
+      Proto-link is the app that unites all of your devices. Pair your Android phone once. While it is at home you can read and answer its messages and
+      notifications here, see who is calling, copy files and text both ways, control its music and make it ring.
+    </p>
+    <p>
+      Every time it joins your home Wi-Fi it backs up
       everything new to this PC over an encrypted connection: photos, videos, music,
       documents, SMS and MMS, call log, contacts, calendars and apps.
     </p>
@@ -18,6 +22,7 @@
       <li>Only new and changed files are transferred; interrupted transfers resume</li>
       <li>Store backups on several hard drives and choose which drive gets what</li>
       <li>Optional mirror drive keeps a second copy of everything</li>
+      <li>Optional encryption, so nobody can read a lost or stolen backup drive</li>
       <li>4K videos stay in full quality on your drives while your GPU (VA-API or NVENC)
         makes a 1080p copy that replaces the original on the phone to free space</li>
     </ul>
@@ -26,7 +31,7 @@
   <provides>
     <binary>homebound</binary>
   </provides>
-  <url type="homepage">https://github.com/homebound/homebound</url>
+  <url type="homepage">https://github.com/paralelreverse/homebound</url>
   <content_rating type="oars-1.1"/>
   <requires>
     <display_length compare="ge">360</display_length>
@@ -40,6 +45,21 @@
     <category>Archiving</category>
   </categories>
   <releases>
+    <release version="1.3.1" date="2026-12-24">
+      <description>
+        <p>Fixes restoring messages and photos to a phone.</p>
+      </description>
+    </release>
+    <release version="1.3.0" date="2026-12-24">
+      <description>
+        <p>Checks backed-up files and has damaged ones sent again, warns when backups stop, restores from the mirror drive, recognises a phone that is paired again, shows whether a text was really sent, and shows who is in a group message.</p>
+      </description>
+    </release>
+    <release version="1.2.0" date="2026-12-23">
+      <description>
+        <p>New name: Proto-link (before: Homebound). Phone link: messages, notifications, calls, files, clipboard, music and "find my phone" from the PC. The window has a sidebar.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-10">
       <description>
         <p>Restore a phone's backup onto a new phone from the app, keep the 1080p video copies for that, and an optional browser admin page (also used by the TrueNAS app).</p>

@@ -56,6 +56,14 @@ DEFAULTS: dict = {
     "min_free_gb": 5,
     # keep older versions of files that changed on the phone
     "keep_versions": True,
+    # encrypt what is stored on the backup drives (the key is in the data folder, see crypt.py)
+    "encrypt": False,
+    # read every backed-up file once in this many days and compare its checksum (0 = never)
+    "check_every_days": 30,
+    # warn when a phone has no complete backup, or the mirror drive isn't connected, for this many days (0 = never)
+    "warn_after_days": 7,
+    # ask GitHub once a day whether a newer version is out (nothing about you is sent)
+    "check_updates": True,
     "run_in_background": True,
     # the user accepted the alpha notice (desktop app or admin page)
     "alpha_accepted": False,
@@ -70,6 +78,11 @@ DEFAULTS: dict = {
         "ffprobe": "ffprobe",
         # keep the phone-sized copy after the phone took it, so a new phone can be restored with it
         "keep_small_copies": True,
+    },
+    # phone link (desktop app only): pop-ups for the phone's notifications, except from these apps
+    "link": {
+        "notifications": True,
+        "muted_apps": [],
     },
     # browser admin page for servers without a desktop (TrueNAS, home servers)
     "web_admin": {

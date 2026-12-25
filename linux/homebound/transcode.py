@@ -14,12 +14,17 @@ import glob
 import hashlib
 import json
 import os
+import re
+import secrets
 import shutil
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .crypt import is_sealed
 from .storage import StorageError
 
 CONTAINERS = {".mp4": "mp4", ".m4v": "mp4", ".mov": "mov", ".mkv": "matroska"}
@@ -33,13 +38,69 @@ CRF_X264 = {"high": 19, "balanced": 21, "small": 24}
 MIN_SAVING_RATIO = 0.85
 
 
+def _env() -> dict:
+    """ffmpeg reads encrypted videos from this program (see serve_decrypted), never through a proxy."""
+    return {k: v for k, v in os.environ.items() if k.lower() not in ("http_proxy", "all_proxy")}
+
+
 def _run(cmd: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=_env())
 
 
-def sha256_file(path: Path, chunk: int = 4 << 20) -> str:
+@contextmanager
+def serve_decrypted(vault, path: Path):
+    """An address where ffmpeg can read an encrypted video, so that no readable copy is stored anywhere.  Only this
+    computer can reach it, only with the random name, and only during the conversion."""
+    name = "/" + secrets.token_urlsafe(24)
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 300
+
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            if self.path != name:
+                self.send_error(404)
+                return
+            self.close_connection = True
+            try:
+                with vault.open(path) as f:
+                    m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range", ""))
+                    start = int(m.group(1)) if m else 0
+                    end = min(f.size, int(m.group(2)) + 1) if m and m.group(2) else f.size
+                    if start >= f.size:
+                        self.send_error(416)
+                        return
+                    self.send_response(206 if m else 200)
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Length", str(end - start))
+                    if m:
+                        self.send_header("Content-Range", f"bytes {start}-{end - 1}/{f.size}")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    f.seek(start)
+                    while start < end and (chunk := f.read(min(1 << 20, end - start))):
+                        self.wfile.write(chunk)
+                        start += len(chunk)
+            except (OSError, StorageError):
+                pass  # ffmpeg looked at another part, or stopped; a damaged file ends too early for it
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    server.block_on_close = False
+    threading.Thread(target=server.serve_forever, name="homebound-video", daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}{name}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def sha256_file(path: Path, opener=lambda path: open(path, "rb"), chunk: int = 4 << 20) -> str:
     h = hashlib.sha256()
-    with open(path, "rb") as f:
+    with opener(path) as f:
         while True:
             b = f.read(chunk)
             if not b:
@@ -47,7 +108,7 @@ def sha256_file(path: Path, chunk: int = 4 << 20) -> str:
             h.update(b)
 
 
-def probe(ffprobe: str, path: Path) -> dict | None:
+def probe(ffprobe: str, path: Path | str) -> dict | None:
     try:
         r = _run([ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)], 120)
         data = json.loads(r.stdout or "{}")
@@ -122,6 +183,7 @@ class Transcoder(threading.Thread):
         self.core.db.execute(
             "INSERT OR IGNORE INTO transcodes(device_id, orig_sha256, path, state, orig_size, created, updated) "
             "VALUES (?,?,?,?,?,?,?)", (device_id, sha, path, "queued", size, now, now))
+        self._deferred.pop(sha, None)
         self.wake.set()
 
     def retry_failed(self):
@@ -233,6 +295,7 @@ class Transcoder(threading.Thread):
                 self._set(job, state="failed", error=f"internal error: {e}")
             finally:
                 self.current = None
+                self.core.sealer.wake.set()  # it leaves a file alone that is being read here
 
     def _next_job(self):
         if not self.core.config.transcode().get("enabled", True):
@@ -253,11 +316,21 @@ class Transcoder(threading.Thread):
                              (*fields.values(), job["device_id"], job["orig_sha256"]))
 
     def _process(self, job: dict):
+        self.current = {"device_id": job["device_id"], "path": job["path"], "progress": 0.0, "encoder": "", "from": "",
+                        "to": "", "src": ""}
+        work = self.core.paths.data_dir / "converting"
+        shutil.rmtree(work, ignore_errors=True)
+        try:
+            self._convert(job, work)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def _convert(self, job: dict, work: Path):
         core = self.core
         cfg = core.config.transcode()
         caps = self.detect()
         dev = job["device_id"]
-        frow = core.db.one("SELECT location_id, rel_path, size FROM files WHERE device_id=? AND sha256=? LIMIT 1",
+        frow = core.db.one("SELECT * FROM files WHERE device_id=? AND sha256=? ORDER BY problem IS NOT NULL LIMIT 1",
                            (dev, job["orig_sha256"]))
         if not frow:
             self._set(job, state="failed", error="original file is no longer in the backup")
@@ -267,15 +340,36 @@ class Transcoder(threading.Thread):
         except StorageError:
             self._deferred[job["orig_sha256"]] = time.time()  # drive offline: try again later
             return
+        self.current["src"] = str(src)
+        if frow["problem"] or core.checker.state(frow, full=False) != "":
+            self._deferred[job["orig_sha256"]] = time.time()  # missing or damaged: wait until the phone sent it again
+            return
         if caps.get("error") or not caps.get("ffmpeg"):
             self._set(job, state="failed", error=caps.get("error") or "ffmpeg not available")
             return
-        container = CONTAINERS.get(src.suffix.lower())
+        suffix = Path(job["path"]).suffix.lower()
+        container = CONTAINERS.get(suffix)
         if not container:
-            self._set(job, state="skipped", error=f"{src.suffix} videos are not downscaled")
+            self._set(job, state="skipped", error=f"{suffix} videos are not downscaled")
             return
-        info = probe(caps["ffprobe"], src)
+        if is_sealed(src):
+            if not core.vault.ready:
+                self._deferred[job["orig_sha256"]] = time.time()  # until the password is entered
+                return
+            with serve_decrypted(core.vault, src) as address:
+                self._downscale(job, frow, address, src, suffix, container, cfg, caps, work)
+        else:
+            self._downscale(job, frow, str(src), src, suffix, container, cfg, caps, work)
+
+    def _downscale(self, job: dict, frow, source: str, src: Path, suffix: str, container: str, cfg: dict, caps: dict,
+                   work: Path):
+        """source: where ffmpeg reads the original, `src` on the drive."""
+        core, dev = self.core, job["device_id"]
+        info = probe(caps["ffprobe"], source)
         if not info:
+            if not src.exists():  # it was encrypted this moment, and has another name now
+                self._set(job, state="queued", progress=0)
+                return
             self._set(job, state="skipped", error="not a readable video")
             return
         target = int(cfg.get("target_height", 1080))
@@ -284,12 +378,19 @@ class Transcoder(threading.Thread):
             return
 
         devfolder = core.device_folder(dev)
-        out_rel = f"{devfolder}/.transcoded/{job['orig_sha256']}{src.suffix.lower()}"
-        out = core.storage.abs_path(frow["location_id"], out_rel)
-        out.parent.mkdir(parents=True, exist_ok=True)
+        plain_rel = out_rel = f"{devfolder}/.transcoded/{job['orig_sha256']}{suffix}"
+        sealed = core.vault.seal_new()
+        if sealed:  # ffmpeg has to go back in the file it writes: it does that on this PC's own disk
+            out = work / f"small{suffix}"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(work).free < 2 * frow["size"] + (1 << 30):
+                self._set(job, state="failed", error="not enough free space on this PC's own disk to convert this video")
+                return
+        else:
+            out = core.storage.abs_path(frow["location_id"], out_rel)
+            out.parent.mkdir(parents=True, exist_ok=True)
         tw, th = target_dims(info["width"], info["height"], target)
-        self.current = {"device_id": dev, "path": job["path"], "progress": 0.0, "encoder": "",
-                        "from": f"{info['width']}x{info['height']}", "to": f"{tw}x{th}"}
+        self.current.update({"from": f"{info['width']}x{info['height']}", "to": f"{tw}x{th}"})
         self._set(job, state="running", progress=0, error=None)
         core.events.log(f"Downscaling {Path(job['path']).name} ({info['width']}x{info['height']} -> {tw}x{th})",
                         device_id=dev)
@@ -303,7 +404,7 @@ class Transcoder(threading.Thread):
                     encoded.unlink(missing_ok=True)
                     self._set(job, state="queued", progress=0)
                     return
-                cmd = self._command(strategy, caps, cfg, src, encoded, info, tw, th, container, reencode_audio)
+                cmd = self._command(strategy, caps, cfg, source, encoded, info, tw, th, container, reencode_audio)
                 self.current["encoder"] = strategy
                 ok, err = self._execute(cmd, info["duration"], job)
                 if ok and self._verify(caps, encoded, info):
@@ -331,6 +432,23 @@ class Transcoder(threading.Thread):
             self._set(job, state="skipped", error="the 1080p version would not be meaningfully smaller")
             return
         out_sha = sha256_file(out)
+        if not core.checker.original_is_safe(dev, job["orig_sha256"]):  # never offer to replace the only good copy
+            out.unlink(missing_ok=True)
+            self._deferred[job["orig_sha256"]] = time.time()
+            self._set(job, state="queued", progress=0)
+            return
+        if sealed:
+            root = core.storage.root(frow["location_id"])
+            core.vault.put_on(frow["location_id"], root)
+            out_rel = core.free_name(root, plain_rel, True)
+            dst = root / out_rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(dst.name + ".homebound-tmp")
+            try:
+                core.vault.copy(out, tmp, out_size, core.details(plain_rel, time.time(), out_size, out_sha, time.time(), False))
+                os.replace(tmp, dst)
+            finally:
+                tmp.unlink(missing_ok=True)
         self._set(job, state="done", progress=1.0, out_rel=out_rel, out_sha256=out_sha, out_size=out_size,
                   location_id=frow["location_id"], encoder=used, error=None)
         core.events.log(f"Ready for phone: {Path(job['path']).name} {orig_size / 1e6:.0f} MB -> "
@@ -424,7 +542,7 @@ class Transcoder(threading.Thread):
     def _execute(self, cmd: list[str], duration: float, job) -> tuple[bool, str]:
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                    encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+                                    encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, env=_env())
         except OSError as e:
             return False, str(e)
         self._proc = proc

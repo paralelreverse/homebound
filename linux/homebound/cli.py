@@ -119,9 +119,63 @@ def cmd_set_password(core, args) -> int:
     return 0
 
 
+def _backup_password(repeat: bool) -> str:
+    pw = os.environ.get("HOMEBOUND_BACKUP_PASSWORD")
+    if not pw:
+        pw = getpass.getpass("Password of the encrypted backup: ")
+        if repeat and pw != getpass.getpass("Repeat: "):
+            from .storage import StorageError
+            raise StorageError("The passwords don't match.")
+    return pw
+
+
+def cmd_encryption(core, args) -> int:
+    vault = core.vault
+    if args.what == "on":
+        how = vault.turn_on(_backup_password(True))
+        print("The backup is encrypted from now on" + (", with the key that is already on the drive." if how == "continued"
+                                                        else "."))
+        print("While the server runs, it also encrypts what is already backed up.\n"
+              "Keep the password in a safe place: if this computer is lost too, nobody can open the backup without it.")
+    elif args.what == "off":
+        vault.turn_off()
+        print("New files aren't encrypted any more. While the server runs, it also decrypts the others.")
+    elif args.what == "password":
+        vault.unlock(_backup_password(False)) if vault.status()["locked"] else vault.change_password(_backup_password(True))
+        print("Done.")
+    else:
+        print(vault.status()["summary"])
+    return 0
+
+
+def cmd_decrypt(_core, args) -> int:
+    """Needs only the drive and the password, not this computer's settings."""
+    from pathlib import Path
+
+    from .crypt import export, export_summary, find_backup
+    find_backup(Path(args.folder))
+    last = [0.0]
+
+    def progress(done, total, name):
+        if sys.stdout.isatty() and time.time() - last[0] > 0.5:
+            last[0] = time.time()
+            print(f"\r{_human(done)} of {_human(total)}  ", end="", flush=True)
+    r = export(Path(args.folder), Path(args.destination), _backup_password(False), progress)
+    print("\n" * sys.stdout.isatty() + export_summary(r))
+    return 1 if r["failed"] or r["other_password"] else 0
+
+
 def cmd_status(core, args) -> int:
     print(f"{APP_NAME} {VERSION} - server '{core.config.get('server_name')}' port {core.config.get('port')}")
     print(f"Certificate fingerprint: {core.fingerprint}\n")
+    if core.updates.available():
+        print(f"{APP_NAME} {core.updates.available()} is out: {core.updates.page()}\n")
+    alerts = core.alerts.last_known()
+    if alerts:
+        print("Needs attention:")
+        for a in alerts:
+            print(f"  ! {a['title']}. {a['text']}")
+        print()
     print("Backup locations:")
     for st in core.storage.all_status():
         state = f"{_human(st['free'])} free of {_human(st['total'])}" if st["online"] else f"OFFLINE - {st['reason']}"
@@ -131,6 +185,7 @@ def cmd_status(core, args) -> int:
     assign = core.config.get("category_locations", {})
     print("\nCategory -> location:", ", ".join(f"{k}={assign.get(k, 'auto')}" for k in CATEGORIES))
     print(f"Mirror: {core.config.get('mirror_location') or 'off'}")
+    print(f"Encryption: {core.vault.status()['summary']}")
     print("\nPaired phones:")
     for d in core.list_devices():
         print(f"  {d['name']} [{d['id']}] ({d['model']}): {d['files']} files, {_human(d['bytes'])}, "
@@ -215,22 +270,32 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("location", help="location id or 'auto'")
     m = sub.add_parser("mirror", help="mirror all backups to a second location")
     m.add_argument("location", help="location id or 'none'")
+    e = sub.add_parser("encryption", help="encrypt what is stored on the backup drives")
+    e.add_argument("what", nargs="?", choices=("on", "off", "password"), help="password: set a new one, or unlock the backup")
+    d = sub.add_parser("decrypt", help="get all files back from an encrypted backup drive (needs only its password)")
+    d.add_argument("folder", help="the drive or backup folder")
+    d.add_argument("destination", help="where to put the files")
     sub.add_parser("encoders", help="detect GPU video encoders")
     return p
 
 
 COMMANDS = {"serve": cmd_serve, "pair": cmd_pair, "status": cmd_status, "add-location": cmd_add_location,
             "remove-location": cmd_remove_location, "assign": cmd_assign, "mirror": cmd_mirror,
-            "encoders": cmd_encoders, "allow-restore": cmd_allow_restore, "set-password": cmd_set_password}
+            "encoders": cmd_encoders, "allow-restore": cmd_allow_restore, "set-password": cmd_set_password,
+            "encryption": cmd_encryption, "decrypt": cmd_decrypt}
 
 
 def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
     from .core import HomeboundCore
     from .storage import StorageError
-    core = HomeboundCore()
+    core = None
     try:
+        core = None if args.cmd == "decrypt" else HomeboundCore()
         return COMMANDS[args.cmd](core, args)
     except StorageError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+    finally:
+        if core and args.cmd != "serve":  # its background work may still be using it
+            core.db.close()

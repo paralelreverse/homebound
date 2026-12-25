@@ -34,6 +34,8 @@ data class RestoreRequest(
     val smallVideos: Boolean,
     /** Also files that were deleted on the backed-up phone after they were backed up. */
     val includeDeleted: Boolean = false,
+    /** Only the single files in [RestoreState.pickedFile], instead of whole categories. */
+    val picked: Boolean = false,
 )
 
 /**
@@ -58,7 +60,7 @@ class RestoreEngine(
         private val running = AtomicBoolean(false)
         val isRunning get() = running.get()
 
-        private val FILE_CATEGORIES = setOf(Category.PHOTOS, Category.VIDEOS, Category.MUSIC, Category.FILES).map { it.key }
+        val FILE_CATEGORIES = setOf(Category.PHOTOS, Category.VIDEOS, Category.MUSIC, Category.FILES).map { it.key }
 
         /** Finds the paired PC on the current Wi-Fi.  Blocking. */
         fun connect(ctx: Context): ServerApi? {
@@ -115,23 +117,21 @@ class RestoreEngine(
     private fun runExclusive(): String {
         progress(Progress("Looking for ${Settings(ctx).serverName}…"))
         val api = connect(ctx) ?: throw IOException("${Settings(ctx).serverName} is not reachable on this Wi-Fi")
-        log("Restoring ${request.sourceName}'s backup")
-
-        progress(Progress("Reading the backup's file list…"))
         val entries = ArrayList<Entry>()
+        if (request.picked) {
+            val items = JSONArray(state.pickedFile.readText())
+            for (i in 0 until items.length()) entries += entry(items.getJSONObject(i))
+            log("Restoring ${count(entries.size, "file")} from ${request.sourceName}'s backup")
+        } else {
+            log("Restoring ${request.sourceName}'s backup")
+            progress(Progress("Reading the backup's file list…"))
+        }
         var after: String? = null
-        do {
+        if (!request.picked) do {
             checkCancelled()
             val page = api.restoreManifest(request.sourceId, request.categories, after, request.includeDeleted)
             val items = page.getJSONArray("items")
-            for (i in 0 until items.length()) {
-                val o = items.getJSONObject(i)
-                val small = o.optJSONObject("small")
-                entries += Entry(o.getString("path"), o.getString("category"), o.getLong("size"),
-                    (o.getDouble("mtime") * 1000).toLong(), o.getString("sha256"),
-                    small?.getString("sha256"), small?.optLong("size") ?: 0,
-                    small?.optBoolean("available", true) ?: false)
-            }
+            for (i in 0 until items.length()) entries += entry(items.getJSONObject(i))
             after = if (page.isNull("next")) null else page.getString("next")
         } while (after != null)
 
@@ -153,8 +153,8 @@ class RestoreEngine(
         if (apps.isNotEmpty()) prepareApps(api, apps)
 
         val parts = mutableListOf<String>()
-        if (restored > 0) parts += "Restored $restored files (${formatBytes(restoredBytes)})"
-        if (alreadyHere > 0) parts += "$alreadyHere were already here"
+        if (restored > 0) parts += "Restored ${count(restored, "file")} (${formatBytes(restoredBytes)})"
+        if (alreadyHere > 0) parts += "$alreadyHere ${if (alreadyHere == 1) "was" else "were"} already here"
         if (failed > 0) parts += "$failed could not be restored"
         val appsReady = state.pendingApps.length()
         if (appsReady > 0) parts += "$appsReady app${if (appsReady == 1) "" else "s"} ready to reinstall"
@@ -164,9 +164,44 @@ class RestoreEngine(
         return summary
     }
 
+    private fun entry(o: JSONObject): Entry {
+        val small = o.optJSONObject("small")
+        return Entry(o.getString("path"), o.getString("category"), o.getLong("size"),
+            (o.getDouble("mtime") * 1000).toLong(), o.getString("sha256"),
+            small?.getString("sha256"), small?.optLong("size") ?: 0,
+            small?.optBoolean("available", true) ?: false)
+    }
+
+    private fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
+
     private fun useSmall(e: Entry) = request.smallVideos && e.category == Category.VIDEOS.key && e.smallSha != null &&
         e.smallAvailable
     private fun downloadSize(e: Entry) = if (useSmall(e)) e.smallSize else e.size
+
+    /**
+     * Downloads one file into [tmp] (continuing what is there) and compares its checksum. If it is wrong, the PC is
+     * asked once more: it then checks its own copy, and sends another one (mirror drive) when that is damaged.
+     */
+    private fun fetch(api: ServerApi, path: String, small: Boolean, tmp: File, size: Long, sha: String,
+                      onProgress: () -> Unit): Boolean {
+        val before = bytesDone
+        for (verify in listOf(false, true)) {
+            if (tmp.length() > size) tmp.delete()
+            bytesDone = before + tmp.length()
+            if (!tmp.exists() || tmp.length() < size) {
+                api.downloadRestoreFile(request.sourceId, path, small, tmp, verify, cancelled) { n -> bytesDone += n; onProgress() }
+            }
+            bytesDone = before + size
+            if (tmp.length() == size && sha256File(tmp, cancelled) == sha) return true
+            tmp.delete()
+        }
+        return false
+    }
+
+    /** Counts a file that couldn't be restored, and says why for the first few. */
+    private fun fail(name: String, why: String?) {
+        if (++failed <= 10) log("$name could not be restored: ${why ?: "unknown error"}")
+    }
 
     // ----------------------------------------------------------------- files
     /** Where a backed-up phone path goes on this phone.  SD card files go to internal storage
@@ -184,49 +219,52 @@ class RestoreEngine(
         for (e in files) {
             checkCancelled()
             val small = useSmall(e)
-            val wantSha = if (small) e.smallSha!! else e.sha256
-            val wantSize = downloadSize(e)
+            var wantSha = if (small) e.smallSha!! else e.sha256
+            var wantSize = downloadSize(e)
             val t = target(e.path)
             if (t == null) { failed++; filesDone++; continue }
             var (phonePath, dest) = t
             report("Restoring files", dest.name)
             try {
-                if (dest.exists()) {
-                    // already here, as the original or as its phone-sized copy?
-                    val have = if (dest.length() == e.size || (e.smallSha != null && dest.length() == e.smallSize))
-                        sha256File(dest, cancelled) else null
-                    if (have != null && (have == e.sha256 || have == e.smallSha)) {
-                        index.put(phonePath, e.category, dest.length(), dest.lastModified(), have!!, LocalIndex.STATE_HASHED)
-                        alreadyHere++
-                        filesDone++
-                        bytesDone += wantSize
-                        continue
-                    }
-                    // a different file with this name: keep both
-                    val alt = uniqueName(dest)
-                    phonePath = phonePath.substringBeforeLast('/') + "/" + alt.name
-                    dest = alt
+                // A different file with this name: keep both. An earlier try of this restore may have done that already.
+                var here: String? = null
+                val names = otherNames(dest).iterator()
+                while (dest.exists()) {
+                    here = contentOf(dest, e)
+                    if (here != null) break
+                    dest = names.next()
+                    phonePath = phonePath.substringBeforeLast('/') + "/" + dest.name
+                }
+                if (here != null) {
+                    index.put(phonePath, e.category, dest.length(), dest.lastModified(), here, LocalIndex.STATE_HASHED)
+                    alreadyHere++
+                    filesDone++
+                    bytesDone += wantSize
+                    continue
                 }
                 val dir = dest.parentFile!!
                 dir.mkdirs()
-                if (dir.usableSpace < wantSize + 256L * 1024 * 1024) {
-                    throw IOException("This phone is out of storage space")
-                }
+                needSpace(dir, wantSize)
                 val tmp = File(dir, ".${dest.name}.homebound-part")
-                if (tmp.exists() && tmp.length() > wantSize) tmp.delete()
+                val onProgress = { report("Restoring files", e.path.substringAfterLast('/')) }
                 val before = bytesDone
-                if (!tmp.exists() || tmp.length() < wantSize) {
-                    bytesDone += if (tmp.exists()) tmp.length() else 0
-                    api.downloadRestoreFile(request.sourceId, e.path, small, tmp, cancelled) { n ->
-                        bytesDone += n
-                        report("Restoring files", dest.name)
-                    }
+                var ok = try {
+                    fetch(api, e.path, small, tmp, wantSize, wantSha, onProgress)
+                } catch (ex: ApiException) {
+                    if (!small || ex.status == 401 || ex.status == 403) throw ex
+                    false
                 }
-                bytesDone = before + wantSize
-                if (tmp.length() != wantSize || sha256File(tmp, cancelled) != wantSha) {
+                if (!ok && small) { // the PC's small copy is lost or damaged, but it may still have the original
                     tmp.delete()
-                    failed++
-                    log("${dest.name} was damaged in transfer and was skipped (try the restore again)")
+                    bytesDone = before
+                    bytesTotal += e.size - wantSize
+                    wantSha = e.sha256
+                    wantSize = e.size
+                    needSpace(dir, wantSize)
+                    ok = fetch(api, e.path, false, tmp, wantSize, wantSha, onProgress)
+                }
+                if (!ok) {
+                    fail(dest.name, "it arrived damaged, twice")
                 } else {
                     if (!tmp.renameTo(dest)) throw IOException("cannot write ${dest.path}")
                     dest.setLastModified(e.mtime)
@@ -240,8 +278,7 @@ class RestoreEngine(
                 throw ex
             } catch (ex: ApiException) {
                 if (ex.status == 401 || ex.status == 403) throw ex
-                failed++
-                if (ex.status == 507) log("${dest.name}: ${ex.message}")
+                fail(dest.name, ex.message)
             } catch (ex: IOException) {
                 if (ex.message == "This phone is out of storage space") { log(ex.message!!); throw ex }
                 // network trouble is rethrown so the whole restore resumes later
@@ -254,15 +291,20 @@ class RestoreEngine(
         report("Restoring files", "", force = true)
     }
 
-    private fun uniqueName(f: File): File {
+    private fun needSpace(dir: File, size: Long) {
+        if (dir.usableSpace < size + 256L * 1024 * 1024) throw IOException("This phone is out of storage space")
+    }
+
+    /** Checksum of [f] if it is this file from the backup, as the original or as its phone-sized copy. */
+    private fun contentOf(f: File, e: Entry): String? {
+        if (f.length() != e.size && (e.smallSha == null || f.length() != e.smallSize)) return null
+        return sha256File(f, cancelled).takeIf { it == e.sha256 || it == e.smallSha }
+    }
+
+    private fun otherNames(f: File): Sequence<File> {
         val stem = f.nameWithoutExtension
         val ext = f.extension.let { if (it.isEmpty()) "" else ".$it" }
-        var i = 1
-        while (true) {
-            val c = File(f.parentFile, "$stem (restored${if (i > 1) " $i" else ""})$ext")
-            if (!c.exists()) return c
-            i++
-        }
+        return generateSequence(1) { it + 1 }.map { File(f.parentFile, "$stem (restored${if (it > 1) " $it" else ""})$ext") }
     }
 
     private fun flushScan() {
@@ -286,8 +328,16 @@ class RestoreEngine(
             val dest = state.stepFile(step)
             val tmp = File(dest.path + ".part")
             tmp.delete()
-            api.downloadRestoreFile(request.sourceId, e.path, false, tmp, cancelled) { n -> bytesDone += n }
-            if (sha256File(tmp) != e.sha256) { tmp.delete(); failed++; continue }
+            try {
+                if (!fetch(api, e.path, false, tmp, e.size, e.sha256) {}) {
+                    fail(e.path.substringAfter('/'), "it arrived damaged, twice")
+                    continue
+                }
+            } catch (ex: ApiException) { // one lost list must not stop the others
+                if (ex.status == 401 || ex.status == 403) throw ex
+                fail(e.path.substringAfter('/'), ex.message)
+                continue
+            }
             tmp.renameTo(dest)
             if (dest.length() == 0L) state.markDone(step, "Nothing in the backup")
         }
@@ -313,7 +363,16 @@ class RestoreEngine(
         val listFile = state.stepFile(RestoreState.STEP_APPS)
         report("Getting the app list", "", force = true)
         listFile.delete()
-        api.downloadRestoreFile(request.sourceId, listEntry.path, false, listFile, cancelled) {}
+        try {
+            if (!fetch(api, listEntry.path, false, listFile, listEntry.size, listEntry.sha256) {}) {
+                fail("The app list", "it arrived damaged, twice")
+                return
+            }
+        } catch (ex: ApiException) {
+            if (ex.status == 401 || ex.status == 403) throw ex
+            fail("The app list", ex.message)
+            return
+        }
         val list = runCatching { JSONArray(listFile.readText()) }.getOrElse { return }
         val apkEntries = apps.filter { it.path != "apps/apps.json" }.groupBy { it.path.split('/')[1] }
         val pm = ctx.packageManager
@@ -343,21 +402,15 @@ class RestoreEngine(
                 for (f in files) {
                     report("Getting apps", label)
                     val dest = File(dir, f.path.substringAfterLast('/'))
-                    if (!(dest.exists() && dest.length() == f.size)) {
-                        dest.delete()
-                        api.downloadRestoreFile(request.sourceId, f.path, false, dest, cancelled) { n ->
-                            bytesDone += n
-                            report("Getting apps", label)
-                        }
-                    }
-                    if (sha256File(dest) != f.sha256) throw ApiException(0, "damaged", "damaged in transfer")
+                    if (!fetch(api, f.path, false, dest, f.size, f.sha256) { report("Getting apps", label) })
+                        throw ApiException(0, "damaged", "it arrived damaged, twice")
                     apks += dest
                 }
                 pending.put(state.appEntry(pkg, label, apks))
             } catch (e: ApiException) {
                 if (e.status == 401 || e.status == 403) throw e
                 dir.deleteRecursively()
-                failed++
+                fail(label, e.message)
             }
         }
         state.pendingApps = pending

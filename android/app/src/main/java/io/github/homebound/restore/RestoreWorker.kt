@@ -19,6 +19,7 @@ import io.github.homebound.net.ApiException
 import io.github.homebound.trigger.Triggers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import java.io.IOException
 
 /** Runs the long parts of a restore in the background: the files, and later the messages. */
@@ -27,13 +28,16 @@ class RestoreWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         const val WORK = "homebound-restore"
         private const val KEY_JOB = "job"
 
-        fun startFiles(ctx: Context, r: RestoreRequest) {
-            RestoreState(ctx).start(r.sourceId, r.sourceName)
+        /** [picked]: the single files to restore, if [r] isn't about whole categories. */
+        fun startFiles(ctx: Context, r: RestoreRequest, picked: JSONArray? = null) {
+            val state = RestoreState(ctx)
+            state.start(r.sourceId, r.sourceName)
+            if (picked != null) state.pickedFile.writeText(picked.toString())
             Triggers.stop(ctx) // a running backup gives way
             val work = OneTimeWorkRequestBuilder<RestoreWorker>()
                 .setInputData(workDataOf(KEY_JOB to "files", "source" to r.sourceId, "name" to r.sourceName,
                     "categories" to r.categories.joinToString(","), "small" to r.smallVideos,
-                    "deleted" to r.includeDeleted))
+                    "deleted" to r.includeDeleted, "picked" to r.picked))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build()
@@ -73,7 +77,8 @@ class RestoreWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         val request = RestoreRequest(
             inputData.getString("source")!!, inputData.getString("name") ?: "",
             inputData.getString("categories")!!.split(',').filter { it.isNotEmpty() }.toSet(),
-            inputData.getBoolean("small", true), inputData.getBoolean("deleted", false))
+            inputData.getBoolean("small", true), inputData.getBoolean("deleted", false),
+            inputData.getBoolean("picked", false))
         return try {
             val summary = RestoreEngine(ctx, request, { isStopped }, ::publish).run()
             state.summary = summary
