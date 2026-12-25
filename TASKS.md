@@ -14,7 +14,8 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 - [ ] `gpu-encoding`: 4K to 1080p with VA-API and NVENC on real hardware (tests used the CPU).
 - [ ] `real-phone`: backup and restore on real phones, including a restore onto a *second* phone. The
       emulator only restored its own backup; two phones are covered by the server tests alone.
-- [ ] `restore-contacts-calendar`: restore with real contacts and calendar events. The emulator had none.
+- [ ] `restore-contacts-calendar`: restore with real contacts and a real calendar (Google, all-day events,
+      changed dates). The emulator only had a simple local calendar.
 - [ ] `app-reinstall`: finish one app reinstall. The emulator test was cancelled at Google Play
       Protect's prompt, and apps with split APKs were never tried.
 

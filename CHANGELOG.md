@@ -5,6 +5,18 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Calendar backup and restore** (claude)
+- With at least one event in the calendar, every backup stored a new copy of it on the PC, even when nothing had changed.
+- A restored calendar brought back dates that had been deleted from a repeating event, and showed changed dates twice.
+- Texts with a backslash before an "n" were garbled by a restore.
+- Restoring a backup that already contained a restored calendar would have made a "(restored) (restored)" one next to it.
+
+**Tested**
+- Android 16 emulator against the real server, with a weekly event that had one date deleted: a second backup stored nothing new,
+  the deleted date stayed deleted after a restore, and restoring again duplicated nothing. Commas and semicolons came back right.
+- The published 1.3.1 APK, installed over 1.3.0: still paired, nothing sent twice.
+- **Not tested:** the backslash fix, changed (not deleted) dates, all-day events, and real calendars such as Google's.
+
 ## 1.3.1 (2026-12-24)
 
 By claude. Fixes three bugs in restoring to a phone, found right after 1.3.0 was published. Everything else is the same as
