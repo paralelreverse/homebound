@@ -60,10 +60,21 @@ class BackupBrowser(Adw.Dialog):
         from gi.repository import Gdk
         print("PROBE init", __file__, __cached__, sys.version, sys.dont_write_bytecode, sys.pycache_prefix, Gtk.get_minor_version(),
               Adw.get_minor_version(), win, win.get_focus(), file=sys.stderr, flush=True)
-        k = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        k.connect("key-pressed", lambda _c, v, *_: (print("PROBE key", Gdk.keyval_name(v), "focus", win.get_focus(), "active", win.is_active(),
-                                                          file=sys.stderr, flush=True), False)[1])
-        win.add_controller(k)
+        say = lambda *a: print("PROBE", *a, file=sys.stderr, flush=True)
+        self._probes = []
+        for name, w in (("win", win), ("dialog", self), ("search", self.search)):
+            for phase in (Gtk.PropagationPhase.CAPTURE, Gtk.PropagationPhase.BUBBLE):
+                for keep in (True, False):
+                    k = Gtk.EventControllerKey(propagation_phase=phase)
+                    k.connect("key-pressed", lambda _c, v, _k, _m, n=name, ph=phase.value_nick, kp=keep: say("key", Gdk.keyval_name(v), n, ph, "kept" if kp else "not kept") or False)
+                    w.add_controller(k)
+                    if keep:
+                        self._probes.append(k)
+        def state():
+            say("state root", self.get_root(), "focus", win.get_focus(), "active", win.is_active(), "controllers", win.observe_controllers().get_n_items(),
+                self.observe_controllers().get_n_items(), "windows", [(type(x).__name__, x.get_title(), x.is_active()) for x in Gtk.Window.list_toplevels()])
+            return self.get_root() is not None
+        GLib.timeout_add(1500, state)
 
     def toast(self, text: str, button: str = "", action=None) -> None:
         """In this dialog: the window's own messages would be behind it."""
