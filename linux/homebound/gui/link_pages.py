@@ -11,7 +11,7 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk, Pango
 
 from ..link import LinkError, same_number
-from .window import Section, action_row, file_names, human, when
+from .window import Section, action_row, human, when
 
 FEATURE_NAMES = {"notifications": "notifications", "messages": "text messages", "calls": "calls", "files": "files",
                  "media": "music", "clipboard": "the clipboard", "ring": "“Find my phone”"}
@@ -509,11 +509,13 @@ class MessagesPage(LinkPage):
 
         def chosen(dialog, result):
             try:
-                paths = file_names([dialog.open_finish(result)])
+                path = dialog.open_finish(result).get_path()
             except GLib.Error:
                 return
-            if paths and self.current is talk:
-                self._attach(Path(paths[0]))
+            if not path:
+                self.win.toast("Only pictures on this PC can be sent")
+            elif self.current is talk:
+                self._attach(Path(path))
         only = Gtk.FileFilter(name="Pictures")
         only.add_mime_type("image/*")
         filters = Gio.ListStore.new(Gtk.FileFilter)
