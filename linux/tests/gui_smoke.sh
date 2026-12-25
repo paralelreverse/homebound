@@ -86,6 +86,7 @@ page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones
 # look through the backup: find the deleted photo, save a copy on the PC, and put it back on the phone
+[ -n "${HOMEBOUND_SOURCE:-}" ] || flatpak run --command=grep $APP -c PROBE /app/share/homebound/homebound/gui/browse.py || true
 gapplication action $APP backup; sleep 2; shot 14-backup
 xdotool type --delay 40 "camera"; sleep 2; shot 14a-search
 xdotool key ctrl+a; xdotool type --delay 40 "party"; sleep 2; shot 14b-deleted

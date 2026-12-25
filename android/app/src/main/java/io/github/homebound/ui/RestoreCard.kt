@@ -54,6 +54,7 @@ import io.github.homebound.data.Category
 import io.github.homebound.restore.AppReinstaller
 import io.github.homebound.restore.CalendarRestore
 import io.github.homebound.restore.CallLogRestore
+import io.github.homebound.net.ServerApi
 import io.github.homebound.restore.RestoreEngine
 import io.github.homebound.restore.RestoreRequest
 import io.github.homebound.restore.RestoreState
@@ -79,7 +80,7 @@ fun RestoreCard(serverName: String, tick: Int) {
         .collectAsState(initial = emptyList())
     val work = infos.firstOrNull { !it.state.isFinished }
     var choosing by remember { mutableStateOf(false) }
-    var browsing by remember { mutableStateOf<Source?>(null) }
+    var browsing by remember { mutableStateOf<Pair<Source, ServerApi>?>(null) }
     val key = tick + refresh + infos.size + (infos.firstOrNull()?.state?.ordinal ?: 0)
 
     Card(Modifier.fillMaxWidth(), colors = if (state.active) CardDefaults.cardColors(
@@ -100,13 +101,13 @@ fun RestoreCard(serverName: String, tick: Int) {
         }
     }
     if (choosing) RestoreChooser(serverName, onDismiss = { choosing = false },
-        onBrowse = { choosing = false; browsing = it }) { req ->
+        onBrowse = { source, api -> choosing = false; browsing = source to api }) { req ->
         choosing = false
         RestoreWorker.startFiles(ctx, req)
         refresh++
     }
-    browsing?.let { source ->
-        BackupBrowser(serverName, source, onDismiss = { browsing = null }) { req, files ->
+    browsing?.let { (source, api) ->
+        BackupBrowser(serverName, source, api, onDismiss = { browsing = null }) { req, files ->
             browsing = null
             RestoreWorker.startFiles(ctx, req, files)
             refresh++
@@ -267,9 +268,10 @@ private fun parseSource(o: JSONObject): Source {
 }
 
 @Composable
-private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onBrowse: (Source) -> Unit, onStart: (RestoreRequest) -> Unit) {
+private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onBrowse: (Source, ServerApi) -> Unit, onStart: (RestoreRequest) -> Unit) {
     val ctx = LocalContext.current
     var sources by remember { mutableStateOf<List<Source>?>(null) }
+    var api by remember { mutableStateOf<ServerApi?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<Source?>(null) }
     val selected = remember { mutableStateMapOf<String, Boolean>() }
@@ -279,8 +281,9 @@ private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onBrowse: 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             runCatching {
-                val api = RestoreEngine.connect(ctx) ?: error("$serverName is not reachable. Connect to the same Wi-Fi.")
-                val arr = api.restoreSources().getJSONArray("sources")
+                val a = RestoreEngine.connect(ctx) ?: error("$serverName is not reachable. Connect to the same Wi-Fi.")
+                api = a
+                val arr = a.restoreSources().getJSONArray("sources")
                 (0 until arr.length()).map { parseSource(arr.getJSONObject(it)) }
             }.onSuccess { sources = it }.onFailure { error = it.message }
         }
@@ -323,7 +326,7 @@ private fun RestoreChooser(serverName: String, onDismiss: () -> Unit, onBrowse: 
                     }
                     else -> {
                         if (RestoreEngine.FILE_CATEGORIES.any { k -> src.categories[k].let { it != null && it.files + it.deletedFiles > 0 } }) {
-                            OutlinedButton(onClick = { onBrowse(src) }) { Text("Choose single files…") }
+                            OutlinedButton(onClick = { api?.let { onBrowse(src, it) } }) { Text("Choose single files…") }
                             Text("Or bring back everything of a kind:", style = MaterialTheme.typography.bodySmall)
                         }
                         for (c in Category.entries) {

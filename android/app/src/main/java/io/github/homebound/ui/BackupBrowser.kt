@@ -150,10 +150,10 @@ private object Previews {
 
 /** Looks through a backup folder by folder, or searches it, to bring back single files. */
 @Composable
-internal fun BackupBrowser(serverName: String, source: Source, onDismiss: () -> Unit,
+internal fun BackupBrowser(serverName: String, source: Source, connection: ServerApi, onDismiss: () -> Unit,
                            onStart: (RestoreRequest, JSONArray) -> Unit) {
     val ctx = LocalContext.current
-    var api by remember { mutableStateOf<ServerApi?>(null) }
+    var api by remember { mutableStateOf<ServerApi?>(connection) }
     var top by remember { mutableStateOf("") }        // a phone without SD card starts in its internal storage
     var path by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
