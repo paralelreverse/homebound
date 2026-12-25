@@ -180,11 +180,21 @@ class HomeboundApp(Adw.Application):
         return False
 
     def open_new_version(self):
-        Gtk.UriLauncher.new(self.core.updates.page()).launch(self.window, None, None)
-        self.core.updates.seen()
-        self.withdraw_notification("new-version")
-        if self.window:
-            self.window.refresh()
+        page = self.core.updates.page()
+
+        def opened(launcher, result):
+            try:
+                launcher.launch_finish(result)
+            except GLib.Error as e:
+                if not e.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+                    self._show()
+                    self.window.toast("The browser didn't open", "Copy Address", lambda: self.window.get_clipboard().set(page))
+                return
+            self.core.updates.seen()  # the banner goes; the button on the Phones page stays
+            self.withdraw_notification("new-version")
+            if self.window:
+                self.window.refresh()
+        Gtk.UriLauncher.new(page).launch(self.window, None, opened)
 
     # ------------------------------------------------------------ phone link
     def _on_link(self, kind, device_id, data):

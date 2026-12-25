@@ -127,15 +127,15 @@ start; sleep 5; page storage; shot 12-warning-banner; page phones; sleep 1; shot
 app status > "$OUT/status.txt"
 grep -q "for 9 days" "$OUT/status.txt" || { cat "$OUT/status.txt"; fail "no warning about a phone that stopped backing up"; }
 grep -q "Proto-link 99.1.0 is out" "$OUT/status.txt" || { cat "$OUT/status.txt"; fail "a new version isn't mentioned"; }
-# opening the page (there is no browser here) puts the banner away, but not the button on the Phones page
-gapplication action $APP new-version; sleep 2; shot 15-new-version-seen
-python3 -c 'import json, sqlite3, sys; v = json.loads(sqlite3.connect(sys.argv[1]).execute("SELECT value FROM meta WHERE key=?", ("updates",)).fetchone()[0]); sys.exit(v.get("seen") != "99.1.0")' "$DB" \
-    || fail "the page of the new version wasn't opened"
+# there is no browser here: the app must say so and keep the banner
+gapplication action $APP new-version; sleep 2; shot 15-no-browser
+python3 -c 'import json, sqlite3, sys; v = json.loads(sqlite3.connect(sys.argv[1]).execute("SELECT value FROM meta WHERE key=?", ("updates",)).fetchone()[0]); sys.exit("seen" in v or v["newest"] != "99.1.0")' "$DB" \
+    || fail "the banner went away although no page was opened"
 stop
 
-# The two exceptions are missing services of the test machine, not of the app.
+# The three exceptions are missing services of the test machine, not of the app.
 if grep -E 'Traceback|Gtk-CRITICAL|Adwaita-CRITICAL|GLib-GObject-CRITICAL|Gtk-WARNING|Adwaita-WARNING|from markup|refresh failed' "$OUT/gui.log" \
-        | grep -vE 'accessibility bus|portal monitor'; then
+        | grep -vE 'accessibility bus|portal monitor|OpenURI portal'; then
     cat "$OUT/gui.log"; exit 1
 fi
 echo "GUI smoke test passed"
