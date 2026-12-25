@@ -8,6 +8,7 @@ import io.github.homebound.data.LocalIndex
 import io.github.homebound.data.Settings
 import io.github.homebound.net.ApiException
 import io.github.homebound.net.Discovery
+import io.github.homebound.net.Pairing
 import io.github.homebound.net.ServerApi
 import io.github.homebound.util.Permissions
 import org.json.JSONObject
@@ -116,7 +117,7 @@ class BackupEngine(
         var status = "ok"
         var error: String? = null
         try {
-            val start = api.sessionStart(settings.replaceVideos, manual)
+            val start = api.sessionStart(settings.replaceVideos, manual, Pairing.phoneId(ctx, settings.serverId))
             Warnings.fromPc(ctx, start)
             log("Home! Connected to ${settings.serverName} (${ep.host})")
             if (start.optInt("locations_online", 1) == 0) {
@@ -137,7 +138,10 @@ class BackupEngine(
 
             backUp(api, exports + files)
             resendLost(api, exports + files, storageOk)
-            if (storageOk && files.isNotEmpty()) reportDeleted(api, files, enabled)
+            if (storageOk && files.isNotEmpty()) {
+                reportDeleted(api, files, enabled)
+                compareWithPc(api, enabled)
+            }
             if (settings.replaceVideos && storageOk) swapVideos(api)
             if (Warnings.filesLeftOut(ctx)) status = "photos and files left out, the phone doesn't allow access"
         } catch (e: CancelledException) {
@@ -328,6 +332,24 @@ class BackupEngine(
         if (missing.isEmpty()) return
         missing.chunked(1000).forEach { api.reportDeleted(it) }
         index.remove(missing)
+    }
+
+    /** Once after pairing again: what was deleted on this phone while the app wasn't there to notice? */
+    private fun compareWithPc(api: ServerApi, enabled: Set<Category>) {
+        if (!settings.compareWithPc) return
+        val cats = enabled.map { it.key }.toSet() - setOf("messages", "calls", "contacts", "calendar", "apps")
+        var after: String? = null
+        while (true) {
+            checkCancelled()
+            val page = api.knownFiles(after)
+            val list = page.getJSONArray("items")
+            val gone = (0 until list.length()).map { list.getJSONObject(it) }.filter { it.getString("category") in cats }
+                .map { it.getString("path") }.filter { Volumes.fileFor(ctx, it)?.exists() == false }
+            if (gone.isNotEmpty()) api.reportDeleted(gone)
+            if (page.isNull("next")) break
+            after = page.getString("next")
+        }
+        settings.compareWithPc = false
     }
 
     // ----------------------------------------------------------- video swap

@@ -155,6 +155,40 @@ class Database:
         if self._add_column("devices", "last_backup_ok", "REAL"):
             self.conn.execute("UPDATE devices SET last_backup_ok = last_backup_finished")
 
+        # Recognising a phone that is paired again.  phone_key: hash of an id that survives reinstalling the app.
+        self._add_column("devices", "phone_key", "TEXT")
+        # What was known about unpaired phones, in tables of its own, so that nothing else has to skip it.
+        for table in self.PER_PHONE:
+            self.conn.execute(f"CREATE TABLE IF NOT EXISTS unpaired_{table} AS SELECT * FROM {table} WHERE 0")
+            for column in self._columns(table):
+                self._add_column(f"unpaired_{table}", column, "")
+
+    PER_PHONE = ("devices", "files", "versions", "transcodes")
+
+    def _columns(self, table: str) -> list[str]:
+        return [r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")]
+
+    def _move(self, c, device_id: str, source: str, target: str, only: str = "1") -> None:
+        for table in self.PER_PHONE:
+            cols, key = ", ".join(self._columns(table)), "id" if table == "devices" else "device_id"
+            where = f"{key}=?" + (f" AND {only}" if table == "transcodes" else "")
+            c.execute(f"INSERT INTO {target}{table}({cols}) SELECT {cols} FROM {source}{table} WHERE {where}", (device_id,))
+            c.execute(f"DELETE FROM {source}{table} WHERE {key}=?", (device_id,))
+
+    def set_aside_phone(self, device_id: str) -> None:
+        """The phone was unpaired: keep what is known about its backup.  Unfinished video jobs aren't needed."""
+        with self.tx() as c:
+            self._move(c, device_id, "", "unpaired_", "state NOT IN ('queued','running','failed')")
+
+    def bring_back_phone(self, phone_key: str) -> sqlite3.Row | None:
+        with self.tx() as c:
+            row = c.execute("SELECT id FROM unpaired_devices WHERE phone_key=? ORDER BY paired_at DESC LIMIT 1",
+                            (phone_key,)).fetchone()
+            if not row:
+                return None
+            self._move(c, row["id"], "unpaired_", "")
+            return c.execute("SELECT * FROM devices WHERE id=?", (row["id"],)).fetchone()
+
     def execute(self, sql: str, params=()) -> sqlite3.Cursor:
         with self._lock:
             return self.conn.execute(sql, params)

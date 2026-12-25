@@ -461,9 +461,9 @@ const tc=()=>api("settings",{transcode:{enabled:$("#tcOn").checked,keep_small_co
 ["#tcOn","#tcKeep","#tcEnc","#tcCodec","#tcQ","#tcH"].forEach(i=>$(i).onchange=tc);
 $("#alphaOk").onclick=()=>api("accept-alpha",{}).then(load);
 $("#retry").onclick=()=>api("transcodes/retry",{}).then(load);$("#detect").onclick=()=>api("encoders/detect",{}).then(load);
-$("#pairBtn").onclick=async()=>{const p=await api("pair",{restore:$("#pairRestore").checked});const known=new Set(S.devices.map(d=>d.id));
- const tick=()=>{const left=Math.max(0,Math.round(p.expires-Date.now()/1000));const fresh=S.devices.find(d=>!known.has(d.id));
-  if(fresh){$("#qr").innerHTML=`<p class="ok">Paired with ${esc(fresh.name)}.</p>`;clearInterval(pairTimer);return}
+$("#pairBtn").onclick=async()=>{const p=await api("pair",{restore:$("#pairRestore").checked});const known=new Map(S.devices.map(d=>[d.id,d.paired_at]));
+ const tick=()=>{const left=Math.max(0,Math.round(p.expires-Date.now()/1000));const fresh=S.devices.find(d=>known.get(d.id)!==d.paired_at);
+  if(fresh){$("#qr").innerHTML=`<p class="ok">Paired with ${esc(fresh.name)}${known.has(fresh.id)||fresh.files?" again. Its backup continues":""}.</p>`;clearInterval(pairTimer);return}
   if(!left){$("#qr").innerHTML='<p class="d">The code expired.</p>';clearInterval(pairTimer);return}
   $("#qrleft").textContent=`Valid for ${Math.floor(left/60)}:${String(left%60).padStart(2,"0")}`};
  $("#qr").innerHTML=`${p.svg||""}<div id="qrleft" class="d"></div><details><summary class="d">Can't scan? Paste this code into the app</summary><code>${esc(p.uri)}</code></details>`+(p.addresses.length?"":'<p class="warn">The server reports no LAN address. With Docker, use host networking.</p>');

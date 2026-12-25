@@ -53,7 +53,7 @@ class Settings(context: Context) {
 
     fun unpair() = p.edit {
         listOf("server_id", "server_name", "fingerprint", "device_id", "device_key", "hosts", "last_host",
-            "last_backup", "last_result", "last_error_at", "paired_at", "pc_warnings", "warnings_told").forEach { remove(it) }
+            "last_backup", "last_result", "last_error_at", "paired_at", "pc_warnings", "warnings_told", "compare_with_pc").forEach { remove(it) }
     }
 
     /** The user accepted the alpha notice; nothing is shown before that. */
@@ -114,6 +114,10 @@ class Settings(context: Context) {
     var lastErrorAt: Long
         get() = p.getLong("last_error_at", 0)
         set(v) = p.edit { putLong("last_error_at", v) }
+    /** An earlier backup continues, and this app doesn't know what was in it (see BackupEngine.compareWithPc). */
+    var compareWithPc: Boolean
+        get() = p.getBoolean("compare_with_pc", false)
+        set(v) = p.edit { putBoolean("compare_with_pc", v) }
     var pairedAt: Long
         get() = p.getLong("paired_at", 0)
         set(v) = p.edit { putLong("paired_at", v) }

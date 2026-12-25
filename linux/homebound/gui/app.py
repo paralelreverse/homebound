@@ -151,7 +151,7 @@ class HomeboundApp(Adw.Application):
     def _on_event(self, level, message):
         if self.window:
             self.window.on_event(level, message)
-        if message.startswith(("Backup finished", "Paired new phone")) or level == "error":
+        if message.startswith(("Backup finished", "Paired ")) or level == "error":
             n = Gio.Notification.new(APP_NAME)
             n.set_body(message)
             self.send_notification(None, n)  # clicking it activates (opens) the app

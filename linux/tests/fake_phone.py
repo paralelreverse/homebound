@@ -59,7 +59,8 @@ def folder(path):
 def main(uri: str, asked: str) -> None:
     q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(uri).query))
     phone = PhoneClient("127.0.0.1", int(q["p"]), q["fp"])
-    st, creds, _ = phone.call("POST", "/api/v1/pair", {"token": q["t"], "device_name": "Pixel & Co", "model": "Pixel 9", "os": "Android 16"})
+    st, creds, _ = phone.call("POST", "/api/v1/pair", {"token": q["t"], "device_name": "Pixel & Co", "phone_id": "0123" * 16,
+                                                       "model": "Pixel 9", "os": "Android 16"})
     assert st == 200, creds
     phone.auth = f"Bearer {creds['device_id']}.{creds['device_key']}"
     live = LivePhone(phone)

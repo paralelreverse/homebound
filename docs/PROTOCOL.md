@@ -26,7 +26,11 @@ The PC shows a QR code containing:
 homebound://pair?v=1&id=<server id>&n=<PC name>&h=<ip>,<ip>&p=47800&dp=47801&fp=<sha256 of cert>&t=<one-time token>
 ```
 
-`POST /api/v1/pair {token, device_name, model, os}` → `{device_id, device_key, server_id, server_name}`.
+`POST /api/v1/pair {token, device_name, model, os, phone_id}` → `{device_id, device_key, server_id, server_name, continued}`.
+`phone_id` lets the PC recognise a phone that is paired again: `sha256("<ANDROID_ID>:<server id>")` in hex, so it means
+nothing to other PCs. Android keeps this id when the app is reinstalled, not after a factory reset. `continued: true`: the
+phone keeps its `device_id` and its backup, with a new `device_key`; the earlier key stops working. Apps before 1.3 send no
+`phone_id` and count as a new phone each time. The PC stores only `sha256(phone_id)`.
 The token is single-use and expires after 10 minutes. The PC stores only `sha256(device_key)`.
 A token made "for a new phone" (`pair --restore`, or the checkbox on the PC) also gives the phone
 restore access (see [Restore](#restore)).
@@ -37,13 +41,14 @@ All other calls send `Authorization: Bearer <device_id>.<device_key>`.
 | Call | Purpose |
 |---|---|
 | `GET /api/v1/hello` | identity check (no auth) |
-| `POST /api/v1/session/start {replace_videos, manual}` | starts a run; tells the PC whether to make phone-sized video copies and whether the user pressed "Back up now". The answer has `warnings: [{id, title, text}]` (problems with the PC's drives, which the phone shows to the user) and `warn_after_days` (after how many days without a backup the phone warns, 0 = never); both are missing from PCs before 1.3 |
+| `POST /api/v1/session/start {replace_videos, manual, phone_id}` | starts a run; tells the PC whether to make phone-sized video copies and whether the user pressed "Back up now". `phone_id` as in [Pairing](#pairing), for phones paired before 1.3. The answer has `warnings: [{id, title, text}]` (problems with the PC's drives, which the phone shows to the user) and `warn_after_days` (after how many days without a backup the phone warns, 0 = never); both are missing from PCs before 1.3 |
 | `POST /api/v1/files/check {files:[{path, sha256, size, category}]}` | → `{results:[{path, status: have/need/invalid}]}` (≤ 2000 per call) |
 | `POST /api/v1/uploads {path, category, size, mtime, sha256}` | → `{id, offset}`; an unfinished upload of the same file resumes |
 | `PUT /api/v1/uploads/<id>` + `X-Upload-Offset` | append bytes; wrong offset → `409 {offset}` |
 | `GET /api/v1/uploads/<id>` | → `{offset}` (resume after a dropped connection) |
 | `POST /api/v1/uploads/<id>/complete` | PC verifies SHA-256, fsyncs, files it; `422` if corrupted |
 | `POST /api/v1/files/deleted {paths}` | marks files gone from the phone (the PC keeps them) |
+| `GET /api/v1/files/known?after=<path>` | the files the PC believes to be on this phone → `{items:[{path, category}], next}`. After `continued: true` the phone compares them once with what it really has, and reports the others with `files/deleted` |
 | `GET /api/v1/files/lost?after=<path>` | this phone's files that are missing or damaged on the PC → `{checking, items:[{path, sha256}], next}`. `checking: true`: the quick check that `session/start` begins isn't finished, so ask again. `404` from a PC before 1.3 |
 | `GET /api/v1/transcodes` | → `{pending, items:[{orig_sha256, path, out_sha256, out_size, orig_size}]}` |
 | `GET /api/v1/transcodes/<sha>/download` | the small copy; supports `Range: bytes=N-`. The PC first reads the original back from the drive (not again within 10 minutes, for resuming), so the answer can take minutes, and answers `409 original_not_safe` when it can't confirm it: the phone then keeps its own |

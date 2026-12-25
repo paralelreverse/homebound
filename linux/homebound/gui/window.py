@@ -405,7 +405,7 @@ class PairingDialog(Adw.Dialog):
         super().__init__(title="Pair a Phone", content_width=460)
         self.win = win
         self.core = win.core
-        self.known = {d["id"] for d in self.core.list_devices()}
+        self.known = {d["id"]: d["paired_at"] for d in self.core.list_devices()}
         self.open = True
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
@@ -474,9 +474,10 @@ class PairingDialog(Adw.Dialog):
     def _tick(self) -> bool:
         if not self.open:
             return False
-        new = [d for d in self.core.list_devices() if d["id"] not in self.known]
+        new = [d for d in self.core.list_devices() if self.known.get(d["id"]) != d["paired_at"]]
         if new:
-            self.win.toast(f"Paired with {new[0]['name']}")
+            again = new[0]["id"] in self.known or new[0]["files"]
+            self.win.toast(f"Paired with {new[0]['name']}" + (" again. Its backup continues." if again else ""))
             self.close()
             return False
         left = int(self.info["expires"] - time.time())
@@ -549,7 +550,7 @@ class PhonesPage(Adw.PreferencesPage):
                 row.set_subtitle_lines(3)
                 btn = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
                                  tooltip_text="Unpair", css_classes=["flat"])
-                btn.connect("clicked", self._unpair, d["id"], d["name"])
+                btn.connect("clicked", self._unpair, d)
                 restore = Gtk.Switch(active=bool(d.get("restore_access")), valign=Gtk.Align.CENTER,
                                      tooltip_text="May restore other phones' backups (e.g. a replacement phone)")
                 restore.connect("state-set", self._on_restore_access, d["id"])
@@ -560,7 +561,7 @@ class PhonesPage(Adw.PreferencesPage):
                 out.append(row)
             return out
 
-        self.section.rebuild(tuple((d["id"], d["name"], d.get("restore_access")) for d in devices), make)
+        self.section.rebuild(tuple((d["id"], d["name"], d.get("restore_access"), d["recognisable"]) for d in devices), make)
         for d in devices:
             row = self.rows.get(d["id"])
             if not row:
@@ -592,10 +593,11 @@ class PhonesPage(Adw.PreferencesPage):
         self.core.set_restore_access(device_id, state)
         return False
 
-    def _unpair(self, _btn, device_id, name):
-        confirm(self.win, f"Unpair {name}?",
-                "The phone will stop backing up to this PC. Files that were already backed up stay on your drives.",
-                "Unpair", lambda: (self.core.remove_device(device_id), self.refresh()))
+    def _unpair(self, _btn, d):
+        confirm(self.win, f"Unpair {d['name']}?",
+                "The phone will stop backing up to this PC. Files that were already backed up stay on your drives."
+                + (" If you pair this phone again, its backup continues." if d["recognisable"] else ""),
+                "Unpair", lambda: (self.core.remove_device(d["id"]), self.refresh()))
 
 
 # ================================================================= storage
