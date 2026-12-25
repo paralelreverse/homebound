@@ -5,6 +5,15 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+## 1.4.0 (2026-12-25)
+
+Encrypted backup drives, pictures in messages, looking through a backup and getting back single files, a note when a new version is out,
+and uploads that go on at once after Wi-Fi was lost.
+
+**Tested as a whole:** updating the published 1.3.1 to the signed 1.4.0 app on an Android 16 emulator, and the server with it. The phone stayed
+paired and every file was kept. After that: backup, a 4K video, messages, getting back a deleted photo from the phone and from the PC, and turning on
+encryption for the earlier files. **Not tested:** a real phone, a real Linux desktop with a real graphics card and drives.
+
 **Uploads go on at once after Wi-Fi was lost** (claude)
 - When Wi-Fi dropped during an upload, the PC waited up to 5 minutes for the dead connection and refused the phone's next try
   ("upload in progress on another connection"). Now the phone's newest connection counts, and the old one is ended. Only the PC changed.
