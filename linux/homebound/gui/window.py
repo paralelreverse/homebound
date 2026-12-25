@@ -10,9 +10,11 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .. import ALPHA_SHORT, APP_NAME, CATEGORIES, VERSION
+from ..crypt import keys_on
 from ..link import LinkError
 from ..storage import StorageError
 from . import background
+from .encryption import OpenDialog, PasswordDialog
 
 
 # ------------------------------------------------------------------ helpers
@@ -665,6 +667,27 @@ class StoragePage(Adw.PreferencesPage):
             self.cat_group.add(row)
         self.add(self.cat_group)
 
+        secret = Adw.PreferencesGroup(title="Encryption")
+        self.enc_row = action_row("Encrypt backups", "", "changes-prevent-symbolic")
+        self.enc_row.set_subtitle_lines(3)
+        self.enc_off = Gtk.Button(label="Turn Off", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        self.enc_off.connect("clicked", lambda *_: confirm(
+            self.win, "Turn off encryption?", "Everything on the backup drives will be readable for whoever has them. The files "
+            "are decrypted in the background; keep the drives connected.", "Turn Off",
+            lambda: (self.core.vault.turn_off(), self.refresh())))
+        self.enc_btn = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.enc_btn.connect("clicked", lambda *_: PasswordDialog(self.win, self._enc_what).present(self.win))
+        self.enc_row.add_suffix(self.enc_off)
+        self.enc_row.add_suffix(self.enc_btn)
+        secret.add(self.enc_row)
+        row = action_row("Open an encrypted backup", "Get the files back from a backup drive of this or another PC",
+                         "folder-open-symbolic")
+        button = Gtk.Button(label="Open…", valign=Gtk.Align.CENTER)
+        button.connect("clicked", lambda *_: OpenDialog(self.win, human).present(self.win))
+        row.add_suffix(button)
+        secret.add(row)
+        self.add(secret)
+
         safety = Adw.PreferencesGroup(title="Extra safety")
         self.mirror_row = combo_row("Mirror everything to", "Keep a second copy of every backed-up file on another drive",
                                     ["Off"])
@@ -697,6 +720,12 @@ class StoragePage(Adw.PreferencesPage):
         self.attention.refresh()
         self.check_row.set_subtitle(self.core.checker.summary())
         self.check_btn.set_sensitive(not self.core.checker.status()["forced"])
+        enc = self.core.vault.status()
+        self._enc_what = "unlock" if enc["locked"] else "password" if enc["on"] else "on"
+        self.enc_row.set_subtitle(enc["summary"])
+        self.enc_btn.set_label({"unlock": "Enter Password…", "password": "Change Password…", "on": "Turn On…"}[self._enc_what])
+        self.enc_btn.set_sensitive(enc["available"])
+        self.enc_off.set_visible(enc["on"])
         statuses = self.core.storage.all_status()
         sig = tuple((s["id"], s["label"], s["path"]) for s in statuses)
 
@@ -797,6 +826,10 @@ class StoragePage(Adw.PreferencesPage):
         except StorageError as e:
             alert(self.win, "Can't use this folder", str(e))
             return
+        if keys_on(Path(loc["path"])) and not self.core.vault.on:
+            alert(self.win, "This drive has an encrypted backup", "New files would be stored next to it without encryption. "
+                  "To go on with the encrypted backup, turn on encryption with the same password. To get its files back, use "
+                  "“Open an encrypted backup”.")
         self.win.toast(f"Backups can now be stored on {loc['label']}")
         self.refresh()
 

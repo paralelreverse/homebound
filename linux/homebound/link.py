@@ -322,13 +322,16 @@ class LinkManager:
         t.update(state="failed" if error else "done", error=error)
         self._emit("transfer", t["device_id"], t)
 
-    def offer_file(self, device_id: str, path: Path, folder: str = "", name: str = "", mtime: float = 0, sha256: str = "") -> dict:
+    def offer_file(self, device_id: str, path: Path, folder: str = "", name: str = "", mtime: float = 0, sha256: str = "",
+                   size: int = -1, stored: bool = False) -> dict:
         """Sends a file to the phone: into its Download folder, or into `folder` (a phone path).
-        mtime: the date it gets there.  sha256: don't store it when the phone has exactly this file in that place."""
+        mtime: the date it gets there.  sha256: don't store it when the phone has exactly this file in that place.
+        stored: `path` is a file of the backup with `size` bytes, which may be encrypted."""
         path = Path(path)
         if not path.is_file():
             raise LinkError("Only files can be sent, not folders.")
-        t = self._transfer(device_id, "out", name or path.name, path.stat().st_size, path=str(path))
+        t = self._transfer(device_id, "out", name or path.name, size if stored else path.stat().st_size, path=str(path),
+                           stored=stored)
         extra = {k: v for k, v in (("mtime", mtime), ("sha256", sha256)) if v}
         try:
             self.send(device_id, "file", transfer=t["id"], name=t["name"], size=t["size"], folder=folder, **extra)

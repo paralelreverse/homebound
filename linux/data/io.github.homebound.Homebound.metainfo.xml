@@ -22,6 +22,7 @@
       <li>Only new and changed files are transferred; interrupted transfers resume</li>
       <li>Store backups on several hard drives and choose which drive gets what</li>
       <li>Optional mirror drive keeps a second copy of everything</li>
+      <li>Optional encryption, so nobody can read a lost or stolen backup drive</li>
       <li>4K videos stay in full quality on your drives while your GPU (VA-API or NVENC)
         makes a 1080p copy that replaces the original on the phone to free space</li>
     </ul>

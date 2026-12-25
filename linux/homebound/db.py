@@ -106,6 +106,16 @@ CREATE TABLE IF NOT EXISTS transcodes (
 CREATE INDEX IF NOT EXISTS transcodes_by_out ON transcodes (device_id, out_sha256);
 CREATE INDEX IF NOT EXISTS transcodes_by_state ON transcodes (state);
 
+-- Readable files that were replaced by an encrypted one (or the other way round) and have to go, see seal.py.
+CREATE TABLE IF NOT EXISTS leftovers (
+    location_id TEXT NOT NULL,
+    rel_path TEXT NOT NULL,
+    new_location TEXT NOT NULL,
+    new_rel TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    PRIMARY KEY (location_id, rel_path)
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -162,8 +172,13 @@ class Database:
             self.conn.execute(f"CREATE TABLE IF NOT EXISTS unpaired_{table} AS SELECT * FROM {table} WHERE 0")
             for column in self._columns(table):
                 self._add_column(f"unpaired_{table}", column, "")
+        for table, column in self.STORED:  # which file is stored in this place?
+            self.conn.execute(f"CREATE INDEX IF NOT EXISTS {table}_by_place ON {table} ({column})")
 
     PER_PHONE = ("devices", "files", "versions", "transcodes")
+    # Every table that says where a file is stored, and the column with its place on the drive.
+    STORED = [(p + t, c) for p in ("", "unpaired_") for t, c in
+              (("files", "rel_path"), ("versions", "rel_path"), ("transcodes", "out_rel"))]
 
     def _columns(self, table: str) -> list[str]:
         return [r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")]
@@ -188,6 +203,15 @@ class Database:
                 return None
             self._move(c, row["id"], "unpaired_", "")
             return c.execute("SELECT * FROM devices WHERE id=?", (row["id"],)).fetchone()
+
+    def flush(self) -> None:
+        """Wait until everything written so far would survive a power cut (normally the last seconds could be lost)."""
+        with self._lock:
+            self.conn.execute("PRAGMA synchronous=FULL")
+            try:
+                self.conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('flushed', ?)", (str(time.time()),))
+            finally:
+                self.conn.execute("PRAGMA synchronous=NORMAL")
 
     def execute(self, sql: str, params=()) -> sqlite3.Cursor:
         with self._lock:

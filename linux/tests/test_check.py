@@ -249,7 +249,7 @@ class BackupCheck(unittest.TestCase):
     def test_restore_continues_after_a_read_error(self):
         """A bad sector: the drive fails in the middle of the file.  The next try must not stop there again."""
         path, data, f, m = self.mirrored()
-        from homebound import check, server
+        from homebound import crypt
         real, target = open, str(f.resolve())
 
         class BadSector:
@@ -267,7 +267,7 @@ class BackupCheck(unittest.TestCase):
             file = real(p, *a, **k)
             return BadSector(file) if str(Path(p).resolve()) == target and f.exists() and f.read_bytes() == data and bad[0] else file
         bad = [True]
-        server.open = check.open = bad_open
+        crypt.open = bad_open  # Vault.open, for restoring and checking
         try:
             try:
                 got = self.restore(path)[1]
@@ -278,7 +278,7 @@ class BackupCheck(unittest.TestCase):
             bad[0] = False  # the repaired copy is on other sectors
             self.assertEqual(self.restore(path, start=10_000), (206, data[10_000:]))
         finally:
-            del server.open, check.open
+            del crypt.open
 
     # ------------------------------------------------------------------ videos
     def ready_copy(self):

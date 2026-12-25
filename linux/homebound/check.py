@@ -21,6 +21,7 @@ import threading
 import time
 from pathlib import Path
 
+from .crypt import Locked, disk_size, is_sealed
 from .storage import StorageError
 
 DAY = 86400
@@ -32,11 +33,13 @@ ON_PHONE = ("f.deleted_on_device=0 AND NOT EXISTS (SELECT 1 FROM transcodes t WH
             "AND t.orig_sha256=f.sha256 AND t.state='delivered')")
 
 
-def sha256_from_disk(path: Path, go_on=lambda: True, gently: bool = False) -> str | None:
+def sha256_from_disk(path: Path, go_on=lambda: True, gently: bool = False,
+                     opener=lambda path: open(path, "rb", buffering=0)) -> str | None:
     """SHA-256 of what is really on the drive: Linux is asked to forget its copy in memory first.
-    None if go_on() said stop.  gently: read only half of the time, so the drive stays usable."""
+    None if go_on() said stop.  gently: read only half of the time, so the drive stays usable.
+    opener: Vault.open, for the content of a file that may be encrypted."""
     h = hashlib.sha256()
-    with open(path, "rb", buffering=0) as f:
+    with opener(path) as f:
         def forget():
             if hasattr(os, "posix_fadvise"):
                 try:
@@ -136,12 +139,14 @@ class Checker(threading.Thread):
         except StorageError:
             return None
         try:
-            result = "" if path.stat().st_size == row["size"] else "damaged"
+            result = "" if path.stat().st_size == disk_size(path, row["size"]) else "damaged"
             if full and not result:
-                digest = sha256_from_disk(path, go_on, gently)
+                digest = sha256_from_disk(path, go_on, gently, self.core.vault.open)
                 if digest is None:
                     return None
                 result = "" if digest == row["sha256"] else "damaged"
+        except Locked:  # nothing is wrong with the file: the key is missing
+            return None
         except (FileNotFoundError, NotADirectoryError):
             result = "missing"
         except OSError as e:
@@ -225,9 +230,10 @@ class Checker(threading.Thread):
         """Another copy of a file whose main copy can't be used.  full: read it completely first."""
         for p in self.copies(row):
             try:
-                if p.stat().st_size == row["size"] and (not full or sha256_from_disk(p) == row["sha256"]):
+                if p.stat().st_size == disk_size(p, row["size"]) and \
+                        (not full or sha256_from_disk(p, opener=self.core.vault.open) == row["sha256"]):
                     return p
-            except OSError:
+            except (OSError, Locked):
                 continue
         return None
 
@@ -275,27 +281,19 @@ class Checker(threading.Thread):
         tmp = final.with_name(f".{row['sha256'][:16]}.homebound-tmp")
         for src in self.copies(row):
             try:
-                if src.stat().st_size != row["size"] or (final.exists() and os.path.samefile(src, final)):
+                if src.stat().st_size != disk_size(src, row["size"]) or (final.exists() and os.path.samefile(src, final)):
                     continue
                 if core.storage.status(core.storage.location(row["location_id"]))["free"] < row["size"] + (64 << 20):
                     return False
                 tmp.parent.mkdir(parents=True, exist_ok=True)
-                h = hashlib.sha256()
-                with open(src, "rb") as i, open(tmp, "wb") as o:
-                    while b := i.read(CHUNK):
-                        if self.stopping:
-                            raise OSError("stopped")
-                        h.update(b)
-                        o.write(b)
-                    o.flush()
-                    os.fsync(o.fileno())
-                if h.hexdigest() != row["sha256"]:
+                meta = core.details_of(row) if is_sealed(final) else None
+                if core.vault.copy(src, tmp, row["size"], meta, lambda: not self.stopping) != row["sha256"]:
                     tmp.unlink()
                     continue
                 self.set_aside(row)
                 os.replace(tmp, final)
                 os.utime(final, (row["mtime"], row["mtime"]))
-            except OSError:
+            except (OSError, Locked):
                 try:
                     tmp.unlink(missing_ok=True)
                 except OSError:
@@ -407,7 +405,7 @@ class Checker(threading.Thread):
     @staticmethod
     def _there(root: Path, row) -> bool:
         try:
-            return (root / row["rel_path"]).stat().st_size == row["size"]
+            return (root / row["rel_path"]).stat().st_size == disk_size(row["rel_path"], row["size"])
         except OSError:
             return False
 
@@ -456,7 +454,8 @@ class Checker(threading.Thread):
 
     def _check_mirror(self, row, mirror: str, gently: bool) -> None:
         try:
-            digest = sha256_from_disk(self.core.storage.abs_path(mirror, row["rel_path"]), self._go_on, gently)
+            digest = sha256_from_disk(self.core.storage.abs_path(mirror, row["rel_path"]), self._go_on, gently,
+                                      self.core.vault.open)
         except StorageError:
             return
         except OSError:

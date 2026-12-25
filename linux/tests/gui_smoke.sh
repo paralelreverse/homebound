@@ -15,7 +15,8 @@ if [ -n "${HOMEBOUND_SOURCE:-}" ]; then
 else
     CONFIG=$HOME/.var/app/$APP/config/homebound/config.json
     DB=$HOME/.var/app/$APP/data/homebound/homebound.sqlite3
-    app() { flatpak run --env=GSK_RENDERER=cairo --env=GDK_DEBUG="${GDK_DEBUG:-}" $APP "$@"; }
+    app() { flatpak run --env=GSK_RENDERER=cairo --env=GDK_DEBUG="${GDK_DEBUG:-}" \
+        --env=HOMEBOUND_BACKUP_PASSWORD="${HOMEBOUND_BACKUP_PASSWORD:-}" $APP "$@"; }
 fi
 
 openbox & WM=$!
@@ -111,6 +112,20 @@ page storage; xdotool mousemove 600 500 click --repeat 20 --delay 30 5; sleep 1;
 click 817 743 3  # "Check Now"
 python3 -c 'import sqlite3, sys; sys.exit(not sqlite3.connect(sys.argv[1]).execute("SELECT 1 FROM events WHERE message LIKE ?", ("Backup check finished%",)).fetchone())' "$DB" \
     || fail "\"Check Now\" did nothing"
+# encryption: a password typed differently the second time isn't accepted; then nothing stays readable on the drive
+click 817 399 2; shot 11a-encrypt
+xdotool type --delay 40 "drei gelbe Fische"; xdotool key Return; sleep 0.5; xdotool type --delay 40 "drei gelbe Fiscye"; xdotool key Return
+sleep 1; shot 11b-different; grep -q '"encrypt": true' "$CONFIG" && fail "two different passwords were accepted"
+xdotool key BackSpace BackSpace; xdotool type --delay 40 "he"; xdotool key Return; sleep 5; shot 11c-encrypted
+grep -q '"encrypt": true' "$CONFIG" || fail "encryption was not turned on"
+find "$HOME/R&D drive" -type f | tee "$OUT/drive.txt"
+grep -v -e '\.protolink$' -e 'READ ME.txt$' -e '/\.homebound-' "$OUT/drive.txt" && fail "there are readable files on the drive"
+grep -c '\.protolink$' "$OUT/drive.txt" || fail "there are no encrypted files on the drive"
+app encryption | tee "$OUT/encryption.txt"; grep -q "are encrypted" "$OUT/encryption.txt" || fail "not everything is encrypted"
+# ... and the drive and the password are enough to get it back, on the command line and in the app
+HOMEBOUND_BACKUP_PASSWORD="drei gelbe Fische" app decrypt "$HOME/R&D drive" "$HOME/restored" || fail "decrypting failed"
+grep -rq "content of primary" "$HOME/restored" || fail "the files that came back are wrong"
+click 830 454 2; shot 11d-open
 # the same phone is paired again: still one phone, and the window with the code closes
 page phones; gapplication action $APP pair; sleep 4
 python3 "$TESTS/fake_phone.py" "$(app pair | grep '^homebound://')" "$OUT/asked.txt" > "$OUT/phone2.log" 2>&1 &

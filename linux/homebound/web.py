@@ -200,6 +200,7 @@ class AdminHandler(BaseHTTPRequestHandler):
             "mirror_location": cfg["mirror_location"],
             "mirror": core.mirror.status,
             "check": {**core.checker.status(), "summary": core.checker.summary()},
+            "encryption": core.vault.status(),
             "alerts": core.alerts.current(),
             "updates": core.updates.status(),
             "warn_after_days": cfg["warn_after_days"],
@@ -273,6 +274,17 @@ class AdminHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "bad_request", "unknown location")
         self.core.config.update(lambda d: d.__setitem__("mirror_location", loc))
         self.core.mirror.wake.set()
+        self._json({"ok": True})
+
+    def post_encryption(self):
+        b, vault = self._body(), self.core.vault
+        password, action = str(b.get("password") or ""), b.get("action")
+        if action == "on":
+            self._json({"how": vault.turn_on(password)})
+            return
+        if action not in ("off", "password", "unlock"):
+            raise ApiError(400, "bad_request")
+        vault.turn_off() if action == "off" else (vault.unlock if action == "unlock" else vault.change_password)(password)
         self._json({"ok": True})
 
     def post_check(self):
@@ -371,8 +383,8 @@ section{display:none}section.on{display:block}
 a.b{display:inline-block;text-decoration:none;white-space:nowrap}a.b,button.b{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
 button.g{background:none;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
 button.x{background:none;border:1px solid var(--line);color:var(--bad);border-radius:8px;padding:6px 10px;cursor:pointer}
-input[type=text],input[type=number],select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit}
-input[type=text]{width:100%}label.sw{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--dim)}
+input[type=text],input[type=password],input[type=number],select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit}
+input[type=text],input[type=password]{width:100%}#encForm input{margin-bottom:8px}label.sw{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--dim)}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--acc)}
 #qr{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}#qr svg{width:260px;height:260px;background:#fff;border-radius:8px}
@@ -401,6 +413,9 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
   <div style="margin-top:12px"><input type="text" id="locPath" placeholder="/backups/pool1"><div class="browse" id="browse"></div>
   <div style="display:flex;gap:8px"><input type="text" id="locLabel" placeholder="Name (optional)" style="flex:1"><button class="b" id="addLoc">Add location</button></div></div></div>
  <div class="card"><h2>Where each kind of data goes</h2><p class="d">"Automatic" uses the first location with room. If a location is offline or full, the next one is used.</p><div id="cats"></div></div>
+ <div class="card"><h2>Encryption</h2><p class="d">A lost or stolen backup drive then shows neither the files nor their names. The key is kept in this server's settings folder (/config), so put that on another disk than the backups. If the server is gone and the password is lost, nobody can open the backup.</p>
+  <div class="row"><div class="t"><b>Encrypt backups</b><span id="enc"></span></div><button class="x" id="encOff">Turn off</button><button class="g" id="encBtn"></button></div>
+  <form id="encForm" hidden><input type="text" name="username" value="Backup drives" autocomplete="username" hidden><input type="password" id="encP1" autocomplete="new-password" placeholder="Password (at least 10 characters)"><input type="password" id="encP2" autocomplete="new-password" placeholder="Repeat the password"><p class="d">Write it down and keep it in a safe place, away from this server.</p><button class="b" id="encGo">Save</button></form></div>
  <div class="card"><h2>Safety</h2><div class="row"><div class="t"><b>Mirror</b><span>Keep a second copy of everything on another location</span></div><select id="mirror"></select></div>
   <div class="row"><div class="t"><b>Keep free on each drive (GB)</b></div><input type="number" id="minfree" min="0" style="width:90px"></div>
   <div class="row"><div class="t"><b>Warn after days without a backup</b><span>Also when the mirror drive isn't connected that long. 0 = never</span></div><input type="number" id="warnDays" min="0" max="365" style="width:90px"></div>
@@ -421,7 +436,7 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
 <section id="activity"><div class="card"><h2>Activity</h2><div id="events"></div></div></section>
 </main><div id="err"></div>
 <script>
-const $=s=>document.querySelector(s);let S=null,pairTimer=null;
+const $=s=>document.querySelector(s);let S=null,pairTimer=null,encAct="on";
 const human=n=>{const u=["B","KB","MB","GB","TB"];let i=0;while(n>=1000&&i<4){n/=1000;i++}return (i<2?n.toFixed(0):n.toFixed(1))+" "+u[i]};
 const when=t=>t?new Date(t*1000).toLocaleString():"never";
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -448,6 +463,8 @@ function render(){const s=S;$("#alpha").hidden=s.alpha.accepted;$("#alphaT").tex
  if(document.activeElement!==$("#minfree"))$("#minfree").value=s.min_free_gb;$("#keepv").checked=s.keep_versions;
  if(document.activeElement!==$("#warnDays"))$("#warnDays").value=s.warn_after_days;
  $("#check").textContent=s.check.summary;$("#check").className=s.check.bad?"warn":"";$("#checkNow").disabled=s.check.forced;
+ const en=s.encryption;encAct=en.locked?"unlock":en.on?"password":"on";$("#enc").textContent=en.summary;$("#enc").className=en.locked?"bad":"";$("#encOff").hidden=!en.on;$("#encBtn").disabled=!en.available;
+ $("#encBtn").textContent={unlock:"Enter password",password:"Change password",on:"Turn on"}[encAct];$("#encP2").hidden=encAct=="unlock";
  const t=s.transcode;$("#tcOn").checked=t.enabled;$("#tcKeep").checked=t.keep_small_copies;opts($("#tcEnc"),s.choices.encoder,t.encoder,["Automatic","VA-API (Intel/AMD GPU)","NVENC (NVIDIA GPU)","CPU"]);
  opts($("#tcCodec"),s.choices.codec,t.codec,["HEVC (smaller)","H.264 (most compatible)"]);opts($("#tcQ"),s.choices.quality,t.quality,["High","Balanced","Small"]);$("#tcH").value=String(t.target_height);
  const ts=s.transcoder,c=ts.caps||{};$("#caps").textContent=c.error?c.error:`GPU: ${Object.values(c.vaapi||{}).some(x=>x)?"VA-API ✓ ":""}${Object.values(c.nvenc||{}).some(x=>x)?"NVENC ✓":""}`||"no GPU encoder found (CPU is used)";
@@ -462,6 +479,10 @@ $("#mirror").onchange=()=>api("mirror",{location:$("#mirror").value}).then(load)
 $("#minfree").onchange=()=>api("settings",{min_free_gb:+$("#minfree").value}).then(load);
 $("#warnDays").onchange=()=>api("settings",{warn_after_days:+$("#warnDays").value}).then(load);
 $("#checkNow").onclick=()=>api("check",{}).then(load);
+$("#encBtn").onclick=()=>{$("#encForm").hidden=!$("#encForm").hidden;$("#encP1").focus()};
+$("#encForm").onsubmit=e=>{e.preventDefault();const p=$("#encP1").value;if(encAct!="unlock"&&p!==$("#encP2").value)return err("The passwords are different.");
+ $("#encGo").disabled=true;api("encryption",{action:encAct,password:p}).then(()=>{$("#encForm").reset();$("#encForm").hidden=true;load()},()=>{}).finally(()=>$("#encGo").disabled=false)};
+$("#encOff").onclick=()=>{if(confirm("Turn off encryption? Everything on the backup drives will be readable for whoever has them."))api("encryption",{action:"off"}).then(load)};
 $("#upd").onchange=()=>api("settings",{check_updates:$("#upd").checked}).then(load);
 $("#keepv").onchange=()=>api("settings",{keep_versions:$("#keepv").checked}).then(load);
 const tc=()=>api("settings",{transcode:{enabled:$("#tcOn").checked,keep_small_copies:$("#tcKeep").checked,encoder:$("#tcEnc").value,codec:$("#tcCodec").value,quality:$("#tcQ").value,target_height:+$("#tcH").value}}).then(load);

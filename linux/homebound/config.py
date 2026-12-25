@@ -56,6 +56,8 @@ DEFAULTS: dict = {
     "min_free_gb": 5,
     # keep older versions of files that changed on the phone
     "keep_versions": True,
+    # encrypt what is stored on the backup drives (the key is in the data folder, see crypt.py)
+    "encrypt": False,
     # read every backed-up file once in this many days and compare its checksum (0 = never)
     "check_every_days": 30,
     # warn when a phone has no complete backup, or the mirror drive isn't connected, for this many days (0 = never)

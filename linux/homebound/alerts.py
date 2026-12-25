@@ -141,6 +141,10 @@ class Alerts:
             return {"id": id_, "level": level, "page": "storage", "title": title, "text": text}
 
         core = self.core
+        if core.vault.status()["locked"]:
+            yield alert("locked", "error", "Backups can't be saved: the encrypted backup is locked" if core.vault.on else
+                        "Some backed-up files are encrypted and can't be opened",
+                        "This PC doesn't have the key. Enter the password of the backup under Storage."), 0, False
         drives, mirror_id = core.storage.all_status(), core.config.get("mirror_location")
         if not drives:
             yield alert("no-drive", "error", "No backup drive is set up",
