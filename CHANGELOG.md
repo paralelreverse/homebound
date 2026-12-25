@@ -12,7 +12,16 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 - *Storage → Open an encrypted backup* and `homebound decrypt` get everything back with only the drive and the password.
 - AES-256-GCM from the OpenSSL that Python uses; no new dependency. Format: `docs/ENCRYPTION.md`. The phone app and the protocol didn't change.
 
-**Tested** (encrypted backups): in progress
+**Tested** (encrypted backups)
+- 29 new server tests: a published AES-GCM example, damaged and cut-off files, a server restart in the middle of an upload, mirror and repair, versions,
+  video copies, converting both ways with interruptions, lost keys, forgotten and changed passwords, and that no name or content is readable on the drives.
+- Android 16 emulator with the unchanged phone app: backup, a 4K video and its small copy, a 120 MB upload that broke off and went on where it
+  stopped, putting a deleted photo back, the message when the key is missing, and turning encryption off. All files identical.
+- The Flatpak on GitHub: turning it on in the window, only encrypted files on the drive, `homebound decrypt`. The admin page in a browser: turning it on.
+- 200,000 files in the list: looking one up takes 0.14 ms.
+- **Not tested:** a real phone and real drives (USB, exFAT, a mirror), a large backup, TrueNAS, moving a drive to a second PC, getting files back with
+  the desktop window (only the command was used), and changing the password or turning it off in the window and on the admin page (both only through the server tests).
+
 **Pictures in messages** (claude)
 - *Messages* on the PC shows the pictures in a conversation. A click shows one larger, and *Save* stores it in Downloads as it is on the phone.
 - Send a picture, with or without a text, to one person. The phone shrinks it to what the SIM card's settings allow (at most 1 MB), turns
