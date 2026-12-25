@@ -122,6 +122,14 @@ def cmd_set_password(core, args) -> int:
 def cmd_status(core, args) -> int:
     print(f"{APP_NAME} {VERSION} - server '{core.config.get('server_name')}' port {core.config.get('port')}")
     print(f"Certificate fingerprint: {core.fingerprint}\n")
+    if core.updates.available():
+        print(f"{APP_NAME} {core.updates.available()} is out: {core.updates.page()}\n")
+    alerts = core.alerts.last_known()
+    if alerts:
+        print("Needs attention:")
+        for a in alerts:
+            print(f"  ! {a['title']}. {a['text']}")
+        print()
     print("Backup locations:")
     for st in core.storage.all_status():
         state = f"{_human(st['free'])} free of {_human(st['total'])}" if st["online"] else f"OFFLINE - {st['reason']}"

@@ -5,15 +5,18 @@ from __future__ import annotations
 import json
 import logging
 import re
+import select
 import socket
 import ssl
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from . import APP_NAME
 from .certgen import server_ssl_context
 from .core import ApiError
+from .link import LinkError
 
 log = logging.getLogger("homebound.server")
 
@@ -21,6 +24,7 @@ MAX_JSON = 32 << 20
 _SHA = r"(?P<sha>[0-9a-f]{64})"
 _UID = r"(?P<uid>[A-Za-z0-9_-]{8,40})"
 _DEV = r"(?P<source>[0-9a-f]{16})"
+_TID = r"(?P<tid>[A-Za-z0-9_-]{16})"
 
 # (method, regex, handler name, needs auth)
 ROUTES = [
@@ -31,6 +35,8 @@ ROUTES = [
     ("POST", r"/api/v1/session/finish", "session_finish", True),
     ("POST", r"/api/v1/files/check", "files_check", True),
     ("POST", r"/api/v1/files/deleted", "files_deleted", True),
+    ("GET", r"/api/v1/files/lost", "files_lost", True),
+    ("GET", r"/api/v1/files/known", "files_known", True),
     ("POST", r"/api/v1/uploads", "upload_create", True),
     ("GET", rf"/api/v1/uploads/{_UID}", "upload_status", True),
     ("PUT", rf"/api/v1/uploads/{_UID}", "upload_data", True),
@@ -41,9 +47,20 @@ ROUTES = [
     ("POST", rf"/api/v1/transcodes/{_SHA}/discard", "transcode_discard", True),
     ("GET", r"/api/v1/restore/sources", "restore_sources", True),
     ("GET", rf"/api/v1/restore/{_DEV}/manifest", "restore_manifest", True),
+    ("GET", rf"/api/v1/restore/{_DEV}/browse", "restore_browse", True),
     ("GET", rf"/api/v1/restore/{_DEV}/file", "restore_file", True),
+    ("GET", r"/api/v1/link/stream", "link_stream", True),
+    ("POST", r"/api/v1/link/events", "link_events", True),
+    ("POST", r"/api/v1/link/transfers", "link_announce", True),
+    ("PUT", rf"/api/v1/link/transfers/{_TID}", "link_receive", True),
+    ("GET", rf"/api/v1/link/transfers/{_TID}", "link_download", True),
+    ("POST", rf"/api/v1/link/transfers/{_TID}/result", "link_result", True),
 ]
 _COMPILED = [(m, re.compile(p + r"/?$"), h, a) for m, p, h, a in ROUTES]
+
+
+class DriveError(ConnectionError):
+    """Reading a file failed after a part of it was sent: all we can do is to close the connection."""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -85,7 +102,10 @@ class Handler(BaseHTTPRequestHandler):
         except ApiError as e:
             self._drain_or_close()
             self._json({"error": e.code, "message": e.message, **e.extra}, e.status)
-        except ConnectionError:
+        except LinkError as e:
+            self._drain_or_close()
+            self._json({"error": "link", "message": str(e)}, 409)
+        except (ConnectionError, TimeoutError, ssl.SSLError):  # the phone left, which is nothing special
             self.close_connection = True
         except Exception as e:  # noqa: BLE001
             log.exception("request failed")
@@ -136,28 +156,35 @@ class Handler(BaseHTTPRequestHandler):
         return dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
 
     def _send_file(self, path):
-        """Stream a file, honouring "Range: bytes=N-" so interrupted downloads resume."""
+        """Stream a file, honouring "Range: bytes=N-" so interrupted downloads resume, and "bytes=N-M" for a part."""
         try:
             size = path.stat().st_size
         except OSError:
             raise ApiError(404, "file_missing", "The file is missing from the backup drive.") from None
-        start = 0
-        m = re.match(r"bytes=(\d+)-$", self.headers.get("Range", "").strip())
+        start, end = 0, size
+        m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range", "").strip())
         if m:
             start = int(m.group(1))
             if start >= size and size > 0:
                 raise ApiError(416, "bad_range")
-        self.send_response(206 if start else 200)
+            if m.group(2):
+                end = max(start, min(size, int(m.group(2)) + 1))
+        partial = start > 0 or end < size
+        self.send_response(206 if partial else 200)
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(size - start))
+        self.send_header("Content-Length", str(end - start))
         self.send_header("Accept-Ranges", "bytes")
-        if start:
-            self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end - 1}/{size}")
         self.end_headers()
         with open(path, "rb") as f:
             f.seek(start)
             while True:
-                chunk = f.read(1 << 20)
+                try:
+                    chunk = f.read(1 << 20 if end == size else min(1 << 20, end - f.tell()))
+                except OSError as e:  # the drive, not the connection
+                    self.close_connection = True
+                    raise DriveError(str(e)) from None
                 if not chunk:
                     break
                 self.wfile.write(chunk)
@@ -199,6 +226,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_files_deleted(self, dev):
         self._json(self.core.mark_deleted(dev, self._body().get("paths", [])))
+
+    def h_files_lost(self, dev):
+        self._json(self.core.lost_files(dev, self._query().get("after", "")))
+
+    def h_files_known(self, dev):
+        self._json(self.core.known_files(dev, self._query().get("after", "")))
 
     def h_upload_create(self, dev):
         self._json(self.core.create_upload(dev, self._body()))
@@ -256,11 +289,91 @@ class Handler(BaseHTTPRequestHandler):
         self._json(self.core.restore_manifest(dev, source, cats, q.get("after", ""), limit,
                                               include_deleted=q.get("deleted") == "1"))
 
+    def h_restore_browse(self, dev, source):
+        q = self._query()
+        try:
+            offset, limit = int(q.get("offset", 0)), int(q.get("limit", 500))
+        except ValueError:
+            raise ApiError(400, "bad_request", "offset and limit must be numbers") from None
+        self._json(self.core.restore_browse(dev, source, q.get("path", ""), q.get("search", ""), q.get("deleted") == "1",
+                                            [c for c in q.get("categories", "").split(",") if c], offset, limit))
+
     def h_restore_file(self, dev, source):
         q = self._query()
         if not q.get("path"):
             raise ApiError(400, "bad_request", "path is required")
-        self._send_file(self.core.restore_file(dev, source, q["path"], q.get("small") == "1"))
+        small = q.get("small") == "1"
+        file = self.core.restore_file(dev, source, q["path"], small, verify=q.get("verify") == "1")
+        try:
+            self._send_file(file)
+        except DriveError:
+            if not small:
+                self.core.restore_read_failed(source, q["path"])
+            raise
+
+    # ---------------------------------------------------------- phone link
+    def _link(self):
+        if not self.core.link.enabled:
+            raise ApiError(503, "link_off", "The desktop app is not running on this PC.")
+        return self.core.link
+
+    def h_link_stream(self, dev):
+        """Stays open: one JSON message per line, chunked, until either side goes away."""
+        # The phone sends nothing more on this connection, so "something to read" means that it closed it.
+        messages = self._link().stream(dev, gone=lambda: bool(select.select([self.connection], [], [], 0)[0]))
+        self.close_connection = True
+        # Notice within a minute when the phone left without saying goodbye.
+        for name, value in (("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3), ("TCP_USER_TIMEOUT", 30000)):
+            if hasattr(socket, name):
+                self.connection.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            for msg in messages:
+                line = json.dumps(msg).encode() + b"\n"
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
+                self.wfile.flush()
+            self.wfile.write(b"0\r\n\r\n")
+        except OSError:  # the phone is gone
+            pass
+        finally:
+            messages.close()
+
+    def h_link_events(self, dev):
+        events = self._body().get("events")
+        self._link().handle(dev, events if isinstance(events, list) else [])
+        self._json({"ok": True})
+
+    def h_link_announce(self, dev):
+        b = self._body()
+        self._json({"id": self._link().announce(dev, b.get("name"), b.get("size"))["id"]})
+
+    def h_link_receive(self, dev, tid):
+        try:
+            length = int(self.headers["Content-Length"])
+        except (TypeError, ValueError, KeyError):
+            raise ApiError(400, "bad_request", "Content-Length is required") from None
+        self._link().receive(dev, tid, length, self._counted())
+        self._body_read = True
+        self._json({"ok": True})
+
+    def h_link_download(self, dev, tid):
+        link = self._link()
+        t = link.outgoing(dev, tid)
+        try:
+            self._send_file(Path(t["path"]))
+        except OSError:  # nobody will report the result any more
+            link.interrupted(t)
+            raise
+
+    def h_link_result(self, dev, tid):
+        self._link().file_result(dev, tid, str(self._body().get("error") or ""))
+        self._json({"ok": True})
 
 
 class HomeboundHTTPServer(ThreadingHTTPServer):

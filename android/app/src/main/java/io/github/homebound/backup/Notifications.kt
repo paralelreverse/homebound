@@ -22,6 +22,14 @@ class Notifications(private val ctx: Context) {
         const val CHANNEL_RESULTS = "results"
         const val ID_PROGRESS = 1
         const val ID_RESULT = 2
+        const val CHANNEL_LINK = "link"
+        const val CHANNEL_RING = "ring"
+        const val ID_LINK = 3
+        const val ID_RING = 4
+        const val CHANNEL_WARNINGS = "warnings"
+        const val ID_WARNING = 5
+        const val ID_TEXT = 6
+        const val ID_VERSION = 7
 
         fun createChannels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -29,6 +37,12 @@ class Notifications(private val ctx: Context) {
                 NotificationManager.IMPORTANCE_LOW))
             nm.createNotificationChannel(NotificationChannel(CHANNEL_RESULTS, ctx.getString(R.string.channel_results),
                 NotificationManager.IMPORTANCE_DEFAULT))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_WARNINGS, ctx.getString(R.string.channel_warnings),
+                NotificationManager.IMPORTANCE_DEFAULT))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_LINK, ctx.getString(R.string.channel_link),
+                NotificationManager.IMPORTANCE_MIN))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_RING, ctx.getString(R.string.channel_ring),
+                NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) })
         }
     }
 
@@ -64,8 +78,45 @@ class Notifications(private val ctx: Context) {
         if (Permissions.hasNotifications(ctx)) NotificationManagerCompat.from(ctx).notify(ID_PROGRESS, progress(p))
     }
 
+    /** One notification for everything that is wrong now. */
     @SuppressLint("MissingPermission")
-    fun result(title: String, text: String) {
+    fun warning(warnings: List<Warning>) {
+        if (!Permissions.hasNotifications(ctx)) return
+        val first = warnings.first()
+        val all = if (warnings.size == 1) first.text
+            else first.text + warnings.drop(1).joinToString("") { "\n\n${it.title}\n${it.text}" }
+        val n = NotificationCompat.Builder(ctx, CHANNEL_WARNINGS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(first.title)
+            .setContentText(first.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(all))
+            .setAutoCancel(true)
+            .setContentIntent(openApp())
+            .build()
+        NotificationManagerCompat.from(ctx).notify(ID_WARNING, n)
+    }
+
+    /** Tapping it opens the download page. */
+    @SuppressLint("MissingPermission")
+    fun newVersion(version: String) {
+        if (!Permissions.hasNotifications(ctx)) return
+        val n = NotificationCompat.Builder(ctx, CHANNEL_RESULTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Proto-link $version is out")
+            .setContentText("Tap to see what is new and to download it.")
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, ID_VERSION, NewVersion.page(version),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build()
+        NotificationManagerCompat.from(ctx).notify(ID_VERSION, n)
+    }
+
+    fun warningShown() = ctx.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == ID_WARNING }
+
+    fun cancelWarning() = NotificationManagerCompat.from(ctx).cancel(ID_WARNING)
+
+    @SuppressLint("MissingPermission")
+    fun result(title: String, text: String, id: Int = ID_RESULT) {
         if (!Permissions.hasNotifications(ctx)) return
         val n = NotificationCompat.Builder(ctx, CHANNEL_RESULTS)
             .setSmallIcon(R.drawable.ic_notification)
@@ -75,6 +126,6 @@ class Notifications(private val ctx: Context) {
             .setAutoCancel(true)
             .setContentIntent(openApp())
             .build()
-        NotificationManagerCompat.from(ctx).notify(ID_RESULT, n)
+        NotificationManagerCompat.from(ctx).notify(id, n)
     }
 }
