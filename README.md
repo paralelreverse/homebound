@@ -141,8 +141,13 @@ the background). In the phone app, under *Phone link*, allow what you want to us
 * **Unrestricted battery** lets it connect while the phone is in your pocket.
 * To send something from the phone: *Share › Send to PC* in any app, or *Send clipboard* in its notification.
 
-Good to know: Android hides one-time codes from apps like this one, encrypted chat messages (RCS) may be missing
-from *Messages*, and pictures in messages are only shown on the phone.
+**Pictures in messages**: click a picture to see it larger and to save it. The button next to the text field adds one to
+your message. It is sent as an MMS from the phone, which needs mobile data and may cost extra, depending on your mobile plan. The
+phone makes the picture small enough for the network and leaves out where it was taken.
+
+Good to know: Android hides one-time codes from apps like this one, and encrypted chat messages (RCS) with their pictures
+may be missing from *Messages*. Videos and other attachments are only shown on the phone, and a group can only be
+answered there.
 
 ### Where files go
 

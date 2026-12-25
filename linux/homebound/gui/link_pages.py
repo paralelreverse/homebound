@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from ..link import LinkError, same_number
 from .window import Section, action_row, human, when
@@ -584,6 +584,25 @@ class MessagesPage(LinkPage):
             show()
 
 
+class Still(Gtk.Widget):
+    """A picture of a fixed size.  Gtk.Picture would reserve the height it has across the whole window."""
+
+    def __init__(self, width: int, height: int):
+        super().__init__(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        self.width, self.height, self.picture = width, height, None
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.CONSTANT_SIZE
+
+    def do_measure(self, orientation, _for_size):
+        size = self.width if orientation == Gtk.Orientation.HORIZONTAL else self.height
+        return size, size, -1, -1
+
+    def do_snapshot(self, snapshot):
+        if self.picture:
+            self.picture.snapshot(snapshot, self.get_width(), self.get_height())
+
+
 class PictureTile(Gtk.Button):
     """A picture in a conversation.  Always equally high, so nothing moves when the pictures arrive."""
     HEIGHT, WIDEST = 180, 300
@@ -592,9 +611,7 @@ class PictureTile(Gtk.Button):
         super().__init__(css_classes=["card", "picture"], overflow=Gtk.Overflow.HIDDEN, tooltip_text="Show the picture larger",
                          sensitive=False, **props)
         self.texture = None
-        self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, width_request=120, height_request=self.HEIGHT,
-                                   alternative_text="Picture")
-        self.set_child(self.picture)
+        self.set_child(Still(120, self.HEIGHT))
         self.connect("clicked", clicked)
 
     def show(self, texture: Gdk.Texture | None):
@@ -604,13 +621,10 @@ class PictureTile(Gtk.Button):
             return
         w, h = texture.get_width(), texture.get_height()
         scale = min(self.HEIGHT / h, self.WIDEST / w)
-        # As large as it should be here, but with all its pixels for sharp screens.
-        size = Graphene.Size().init(w * scale, h * scale)
-        snapshot = Gtk.Snapshot()
-        snapshot.append_texture(texture, Graphene.Rect().init(0, 0, size.width, size.height))
-        self.texture = texture
-        self.picture.set_size_request(max(48, int(size.width)), self.HEIGHT)
-        self.picture.set_paintable(snapshot.to_paintable(size))
+        still = Still(max(1, round(w * scale)), max(1, round(h * scale)))
+        still.picture = self.texture = texture
+        self.set_size_request(48, self.HEIGHT)
+        self.set_child(still)
         self.set_sensitive(True)
 
 

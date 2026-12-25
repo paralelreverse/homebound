@@ -120,7 +120,7 @@ object Outgoing {
 
         val sms = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
         val rules = runCatching { sms.carrierConfigValues }.getOrNull()
-        if (rules?.getBoolean(SmsManager.MMS_CONFIG_MMS_ENABLED, true) == false) throw IOException("Your mobile plan doesn't allow picture messages.")
+        // Whether the plan allows it (MMS_CONFIG_MMS_ENABLED) is Android's decision: see pictureProblem.
         // Many networks and older phones refuse more than 1 MB, whatever the SIM card says.
         val limit = (rules?.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 0)?.takeIf { it > 0 } ?: (300 shl 10)).coerceIn(50 shl 10, 1 shl 20)
         val original = file(ctx, key, "original")
@@ -196,7 +196,8 @@ object Outgoing {
             "The phone isn't set up for picture messages. Try sending one on the phone."
         SmsManager.MMS_ERROR_NO_DATA_NETWORK, SmsManager.MMS_ERROR_UNABLE_CONNECT_MMS ->
             "The phone couldn't reach the mobile network. Picture messages need mobile data."
-        12 -> "Mobile data is off on the phone. Picture messages need it."  // MMS_ERROR_DATA_DISABLED, Android 13
+        SmsManager.MMS_ERROR_DATA_DISABLED -> "Mobile data is off on the phone. Picture messages need it."
+        SmsManager.MMS_ERROR_MMS_DISABLED_BY_CARRIER -> "Your mobile plan doesn't allow picture messages."
         SmsManager.MMS_ERROR_HTTP_FAILURE -> "The mobile network didn't accept it."
         else -> "The phone couldn't send it (error $code)."
     }

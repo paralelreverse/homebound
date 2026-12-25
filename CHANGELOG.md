@@ -5,6 +5,12 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Pictures in messages** (claude)
+- *Messages* on the PC shows the pictures in a conversation. A click shows one larger, and *Save* stores it in Downloads as it is on the phone.
+- Send a picture, with or without a text, to one person. The phone shrinks it to what the SIM card's settings allow (at most 1 MB), turns
+  it upright, leaves out place and camera details, and sends it as an MMS. The PC shows whether it was sent, and why not. *Try Again* works for pictures sent from the PC.
+- New requests `sms.picture` and `mms.send` (see `docs/PROTOCOL.md`). Older phone apps answer that they can't do it yet; older PCs keep seeing "[Attachment: see the phone]".
+
 **New versions** (claude)
 - The PC asks GitHub once a day whether a newer version is out and tells the user once: pop-up and banner in the desktop app,
   the admin page, `homebound status`, and the phone (told by the PC at a backup; the phone doesn't ask GitHub itself).
