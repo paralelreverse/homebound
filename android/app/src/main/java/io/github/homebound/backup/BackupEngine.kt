@@ -117,6 +117,7 @@ class BackupEngine(
         var error: String? = null
         try {
             val start = api.sessionStart(settings.replaceVideos, manual)
+            Warnings.fromPc(ctx, start)
             log("Home! Connected to ${settings.serverName} (${ep.host})")
             if (start.optInt("locations_online", 1) == 0) {
                 throw ApiException(507, "storage_unavailable",
@@ -138,6 +139,7 @@ class BackupEngine(
             resendLost(api, exports + files, storageOk)
             if (storageOk && files.isNotEmpty()) reportDeleted(api, files, enabled)
             if (settings.replaceVideos && storageOk) swapVideos(api)
+            if (Warnings.filesLeftOut(ctx)) status = "photos and files left out, the phone doesn't allow access"
         } catch (e: CancelledException) {
             status = "interrupted"
             error = "Interrupted"
@@ -162,12 +164,13 @@ class BackupEngine(
         if (failedFiles > 0) parts += "$failedFiles files could not be read"
         val summary = when {
             error != null -> error
+            Warnings.filesLeftOut(ctx) -> "Photos and files are not backed up: allow “All files access”"
             parts.isEmpty() -> if (lostFiles > 0) "Everything on this phone is backed up" else "Everything is backed up"
             else -> "Backed up " + parts.joinToString(" · ")
         } + (if (resentFiles > 0) "\nSent ${files(resentFiles)} again, missing or damaged on the PC" else "") +
             (if (lostFiles > 0) "\n${files(lostFiles)} missing or damaged on the PC, and no longer on this phone" else "")
         log(summary)
-        if (error == null) settings.lastBackup = System.currentTimeMillis()
+        if (error == null) settings.lastBackup = System.currentTimeMillis() else settings.lastErrorAt = System.currentTimeMillis()
         settings.lastResult = summary
         return Outcome(true, summary, uploadedFiles > 0 || replacedVideos > 0, error)
     }

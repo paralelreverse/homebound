@@ -5,6 +5,23 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Warnings when backups stop** (claude)
+- The PC warns (pop-up, banner, "Needs attention" on the Phones and Storage pages, admin page, `homebound status`) when a phone
+  has no complete backup for 7 days, a backup drive is unplugged for a day, no drive can take backups, the drives are
+  almost full, or the mirror drive is full, doesn't take files, or is unplugged for 7 days. Reminder once a week. Not right
+  after the PC starts or wakes up, so coming home from a holiday doesn't cause one.
+- The phone warns by itself after 7 days without a backup, also when it isn't at home, and shows the PC's drive problems.
+- Failed and interrupted backups no longer count as the last complete one.
+- A phone that may not read its files said "Everything is backed up". Now it says that photos and files are left out.
+- "Mirror drive is full" no longer stays in the mirror's status after there is room again.
+
+**Tested**
+- 12 new server tests (`linux/tests/test_alerts.py`), also inside the Flatpak; the window test checks the banner and the list.
+- Android 16 emulator against the real server: a full drive, nine days without the PC (clock moved forward, app reopened),
+  and no access to files each gave the right notification. The first two went away after the next good backup.
+- **Not tested:** real phones, days that really pass (some phone makers stop background jobs), the PC's pop-up on a real
+  desktop, drives that are really unplugged or full.
+
 **Restore from the mirror drive** (claude)
 - Before, a restore failed when the main drive was dead or unplugged, although the mirror drive had every file.
 - The PC now sends another copy (mirror drive first, then any other drive) when the main one can't be used. The phone

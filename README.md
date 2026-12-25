@@ -173,7 +173,7 @@ The server runs without a desktop too (e.g. on a home server or NAS):
 pipx install ./linux        # or: cd linux && python3 -m homebound ...
 homebound add-location /mnt/hdd1/PhoneBackup
 homebound add-location /mnt/hdd2/PhoneBackup
-homebound status            # shows location ids
+homebound status            # shows location ids, and what needs attention
 homebound assign videos <id-of-hdd2>
 homebound mirror <id> | none
 homebound encoders          # detect VA-API / NVENC
@@ -197,7 +197,7 @@ On TrueNAS or Docker, see [truenas/README.md](truenas/README.md).
 
 ```sh
 cd linux
-python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py -v
+python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py -v
 ```
 
 The end-to-end test starts the real HTTPS server and acts like a phone. It covers pairing (one-time
@@ -336,6 +336,10 @@ the published app.
   drive and its checksum was right.
 * If a backup drive dies, phones can still restore: the PC then sends the copy on the mirror drive. Nothing has to be
   switched over. (Without a mirror drive, files on a dead drive are gone.)
+* You are warned when backups stop: when a phone has no complete backup for 7 days, when a backup drive is unplugged for
+  a day, when no drive can take backups, and when the mirror drive is full or unplugged for 7 days. The PC shows a pop-up
+  and a banner, the admin page a list, and the phone a notification. The phone also notices by itself when it can't
+  reach the PC. Change the 7 days under *Phones > This PC* (0 = never).
 * Backups are checked: at every backup whether all files are still there, and in the background every file is read
   once in 30 days and compared with its checksum. The PC repairs a bad file from the mirror drive or another copy,
   otherwise the phone sends it again. *Storage > Check Now* does it right away; `check_every_days` in

@@ -15,6 +15,7 @@ import urllib.parse
 from pathlib import Path
 
 from . import APP_NAME, CATEGORIES, PROTOCOL_VERSION, SNAPSHOT_CATEGORIES, VERSION
+from .alerts import Alerts
 from .certgen import ensure_certificate
 from .check import Checker
 from .config import ConfigStore, Paths
@@ -75,6 +76,8 @@ class HomeboundCore:
         self.transcoder = Transcoder(self)
         self.mirror = Mirror(self)
         self.checker = Checker(self)
+        self.alerts = Alerts(self)
+        self.config.listeners.append(lambda *_: setattr(self.alerts, "due", True))
         self.link = LinkManager(self)
         self.server_state = {"running": False, "error": "", "port": None}
         self._servers: list = []
@@ -150,6 +153,11 @@ class HomeboundCore:
         while not self._stop.wait(5):
             n += 1
             self.config.maybe_reload()
+            if n % 12 == 1 or self.alerts.due:
+                try:
+                    self.alerts.look()
+                except Exception as e:  # noqa: BLE001 - housekeeping must go on
+                    print("looking for problems failed:", e)
             if n % 720 == 1:  # hourly
                 now = time.time()
                 self.db.execute("DELETE FROM pairing_tokens WHERE expires < ?", (now,))
@@ -284,15 +292,18 @@ class HomeboundCore:
         self.events.log("Backup started (requested on the phone)" if body.get("manual")
                         else "Phone came home - backup started", device_id=dev["id"])
         locs = self.storage.all_status()
-        return {"server": self.hello(), "locations_online": sum(1 for l in locs if l["online"]),
+        return {"server": self.hello(), "warnings": self.alerts.for_phones(), "warn_after_days": self.alerts.days(),
+                "locations_online": sum(1 for l in locs if l["online"]),
                 "locations": len(locs), "last_backup": dev.get("last_backup_finished"),
                 "transcode_enabled": bool(self.config.transcode().get("enabled"))}
 
     def session_finish(self, dev: dict, body: dict) -> dict:
         stats = body.get("stats") or {}
         status = str(body.get("status") or "ok")[:200]
-        self.db.execute("UPDATE devices SET last_backup_finished=?, last_backup_status=?, last_backup_stats=? "
-                        "WHERE id=?", (time.time(), status, json.dumps(stats), dev["id"]))
+        self.db.execute("UPDATE devices SET last_backup_finished=?, last_backup_status=?, last_backup_stats=?, "
+                        "last_backup_ok=CASE WHEN ?='ok' THEN ? ELSE last_backup_ok END WHERE id=?",
+                        (time.time(), status, json.dumps(stats), status, time.time(), dev["id"]))
+        self.alerts.due = True
         self.active_sessions.pop(dev["id"], None)
         up = stats.get("uploaded_files", 0)
         mb = stats.get("uploaded_bytes", 0) / 1e6

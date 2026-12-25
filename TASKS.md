@@ -38,6 +38,7 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 - [ ] `dead-drive`: after a backup drive died for good, its files exist only on the mirror drive, and nothing copies them to
       a replacement drive. Add "Replace this drive": copy everything back, or make the mirror the main drive.
 - [ ] `mirror-small-copies`: the 1080p copies aren't mirrored. If the main drive dies, a restore gets the 4K originals.
+- [ ] `warn-by-email`: a server without a screen can only warn on its admin page, in its log and on the phones.
 - [ ] `check-versions`: the backup check doesn't look at old versions (`.versions`) and the 1080p copies.
 - [ ] `check-dismiss`: a file that is lost on the PC and on the phone stays in the warning for good. Add "forget these".
 - [ ] `gtk-keep-copies`: the desktop app has no switch for keeping the 1080p copies; only the admin page has.

@@ -40,7 +40,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
       - run: pip install --break-system-packages segno==1.6.6
-      - run: python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py -v
+      - run: python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py -v
         working-directory: linux
 
   android:
@@ -122,7 +122,7 @@ jobs:
           flatpak run "$APP" --version
           flatpak run --command=ffmpeg "$APP" -hide_banner -encoders | grep -E "libx264|_vaapi|_nvenc"
       - name: Server tests inside the Flatpak
-        run: flatpak run --command=sh "$APP" -c "cd '$PWD/linux' && python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py -v"
+        run: flatpak run --command=sh "$APP" -c "cd '$PWD/linux' && python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py -v"
       - name: Open the desktop app
         run: |
           mkdir screenshots

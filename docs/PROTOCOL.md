@@ -37,7 +37,7 @@ All other calls send `Authorization: Bearer <device_id>.<device_key>`.
 | Call | Purpose |
 |---|---|
 | `GET /api/v1/hello` | identity check (no auth) |
-| `POST /api/v1/session/start {replace_videos, manual}` | starts a run; tells the PC whether to make phone-sized video copies and whether the user pressed "Back up now" |
+| `POST /api/v1/session/start {replace_videos, manual}` | starts a run; tells the PC whether to make phone-sized video copies and whether the user pressed "Back up now". The answer has `warnings: [{id, title, text}]` (problems with the PC's drives, which the phone shows to the user) and `warn_after_days` (after how many days without a backup the phone warns, 0 = never); both are missing from PCs before 1.3 |
 | `POST /api/v1/files/check {files:[{path, sha256, size, category}]}` | → `{results:[{path, status: have/need/invalid}]}` (≤ 2000 per call) |
 | `POST /api/v1/uploads {path, category, size, mtime, sha256}` | → `{id, offset}`; an unfinished upload of the same file resumes |
 | `PUT /api/v1/uploads/<id>` + `X-Upload-Offset` | append bytes; wrong offset → `409 {offset}` |
@@ -49,7 +49,7 @@ All other calls send `Authorization: Bearer <device_id>.<device_key>`.
 | `GET /api/v1/transcodes/<sha>/download` | the small copy; supports `Range: bytes=N-`. The PC first reads the original back from the drive (not again within 10 minutes, for resuming), so the answer can take minutes, and answers `409 original_not_safe` when it can't confirm it: the phone then keeps its own |
 | `POST /api/v1/transcodes/<sha>/replaced` | phone swapped its copy; the PC keeps the small copy for restores (`transcode.keep_small_copies`, default on) or deletes it |
 | `POST /api/v1/transcodes/<sha>/discard` | phone no longer has that video unchanged |
-| `POST /api/v1/session/finish {status, stats}` | records the "last backup" time and stats |
+| `POST /api/v1/session/finish {status, stats}` | records the "last backup" time and stats. Only `status: "ok"` counts as a complete backup |
 
 ### Paths and categories
 
