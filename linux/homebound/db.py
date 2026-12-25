@@ -172,6 +172,8 @@ class Database:
             self.conn.execute(f"CREATE TABLE IF NOT EXISTS unpaired_{table} AS SELECT * FROM {table} WHERE 0")
             for column in self._columns(table):
                 self._add_column(f"unpaired_{table}", column, "")
+        for table, column in self.STORED:  # which file is stored in this place?
+            self.conn.execute(f"CREATE INDEX IF NOT EXISTS {table}_by_place ON {table} ({column})")
 
     PER_PHONE = ("devices", "files", "versions", "transcodes")
     # Every table that says where a file is stored, and the column with its place on the drive.

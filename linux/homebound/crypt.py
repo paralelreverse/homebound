@@ -352,6 +352,7 @@ def _write_safely(file: Path, text: str, mode: int = 0o644) -> None:
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, file)
+    sync_folder(file.parent)
 
 
 def sync_folder(folder: Path) -> None:
@@ -528,7 +529,6 @@ class Vault:
                 text = text or json.dumps({"format": 1, "keys": [k for k in keys_on(root) if k["id"] != self._entry["id"]]
                                            + [self._entry]}, indent=1)
                 _write_safely(root / name, (README_TEXT if name == README else "") + text + "\n")
-            sync_folder(root)
             self._on_drives.add(loc_id)
 
     def put_on_drives(self, again: bool = True) -> None:

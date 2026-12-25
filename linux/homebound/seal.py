@@ -50,7 +50,7 @@ class Sealer(threading.Thread):
     # ------------------------------------------------------------- what is there
     def counts(self) -> dict:
         when, counts = self._counted
-        if not 0 <= time.time() - when < 2:
+        if not 0 <= time.time() - when < (2 if self._working else 15):  # 0.2 s for 200,000 files
             total = sealed = 0
             for table, column in self.core.db.STORED:
                 r = self.core.db.one(f"SELECT COUNT({column}) AS n, COALESCE(SUM({column} LIKE ?),0) AS s FROM {table}",
@@ -59,6 +59,9 @@ class Sealer(threading.Thread):
             counts = {"total": total, "sealed": sealed}
             self._counted = (time.time(), counts)
         return {**counts, "waiting": self.waiting}
+
+    def forget_counts(self) -> None:
+        self._counted = (0.0, {})
 
     def _go_on(self) -> bool:
         return not self.stopping and self._want == self.core.vault.on
@@ -73,7 +76,7 @@ class Sealer(threading.Thread):
         core = self.core
         core.vault.reload()
         self._want = want = core.vault.on
-        self._counted = (0.0, {})
+        self.forget_counts()
         counts = self.counts()
         todo = counts["total"] - counts["sealed"] if want else counts["sealed"]
         self._sweep()
@@ -118,7 +121,7 @@ class Sealer(threading.Thread):
                         self._sweep()
                         size = 0
                 self._sweep()
-        self._counted = (0.0, {})
+        self.forget_counts()
         if not self._go_on():
             self.wake.set()  # turned on or off meanwhile
             return

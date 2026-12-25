@@ -174,6 +174,7 @@ class Server:
 
     def converted(self, on: bool) -> None:
         def done():
+            self.core.sealer.forget_counts()
             c = self.core.sealer.counts()
             return c["sealed"] == (c["total"] if on else 0) and not self.core.db.query("SELECT 1 FROM leftovers")
         self.wait(done, "not converted: " + str(self.vault.status()))
@@ -468,7 +469,8 @@ class EarlierFiles(Server, unittest.TestCase):
         old = self.file(path, self.hdd3)
         (self.hdd3 / MARKER).unlink()
         self.vault.turn_on(PASSWORD)
-        self.wait(lambda: self.core.sealer.counts()["sealed"] == self.core.sealer.counts()["total"])
+        self.wait(lambda: self.row(path)["rel_path"].endswith(SEALED) and not self.core.sealer.forget_counts()
+                  and self.core.sealer.counts()["sealed"] == self.core.sealer.counts()["total"])
         self.assertEqual(self.restore(path), (200, data))
         self.assertTrue(old.exists())
         (self.hdd3 / MARKER).write_bytes(marker)

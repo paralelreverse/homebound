@@ -192,6 +192,7 @@ class HomeboundCore:
     def _encryption_changed(self) -> None:
         """Encryption was turned on or off, or a drive was added."""
         self.vault.reload()
+        self.sealer.forget_counts()
         if self.sealer.is_alive():
             self.sealer.wake.set()
 
