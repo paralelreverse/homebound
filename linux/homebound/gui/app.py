@@ -229,7 +229,7 @@ class HomeboundApp(Adw.Application):
             else:
                 self.withdraw_notification(f"{device_id}:call")
         elif kind == "sms.status" and data["state"] == "failed":
-            title = f"Your text to {data['name'] or data['number']} was not sent"
+            title = f"Your {'picture' if data['picture'] else 'text'} to {data['name'] or data['number']} was not sent"
             if self.window and self.window.is_active():
                 self.window.toast(f"{title}. {data['error']}")
             else:

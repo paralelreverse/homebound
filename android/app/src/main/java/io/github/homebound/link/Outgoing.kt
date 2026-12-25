@@ -9,15 +9,18 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import android.telephony.SmsManager
+import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import io.github.homebound.backup.Notifications
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.util.UUID
 
 /**
- * Texts sent for the PC, until the mobile network answered for each of them. Android stores a text in the phone's
+ * Texts and pictures sent for the PC, until the mobile network answered for each of them. Android stores a text in the phone's
  * messages only when it was sent, and says why it failed only to the app that sent it, so both are kept here.
  */
 object Outgoing {
@@ -30,16 +33,21 @@ object Outgoing {
     private const val KEEP_MS = 7 * 86_400_000L
     private const val ANSWER_MS = 10 * 60_000L
 
+    /** [picture]: sent as a picture message. */
     class Message(val key: String, val number: String, val thread: Long, val text: String, val date: Long,
-                  val open: Set<Int>, val state: String, val error: String) {
+                  val open: Set<Int>, val state: String, val error: String, val picture: Boolean = false) {
         fun json(): JSONObject = JSONObject().put("key", key).put("number", number).put("thread", thread).put("text", text)
-            .put("date", date).put("open", JSONArray(open.toList())).put("state", state).put("error", error)
+            .put("date", date).put("open", JSONArray(open.toList())).put("state", state).put("error", error).put("picture", picture)
 
         /** What to tell the user now. */
         val shown get() = if (state == SENDING && System.currentTimeMillis() - date > ANSWER_MS) UNCONFIRMED else state
         val shownError get() = if (shown == UNCONFIRMED) "The mobile network gave no answer. Check on the phone." else error
 
-        fun with(open: Set<Int>, state: String, error: String) = Message(key, number, thread, text, date, open, state, error)
+        fun with(open: Set<Int>, state: String, error: String) = Message(key, number, thread, text, date, open, state, error, picture)
+
+        /** Marks Android's own copy of a picture message. */
+        val mark get() = "P$key"
+        val preview get() = if (picture) Texts.withPicture(text) else text
     }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("outgoing", Context.MODE_PRIVATE)
@@ -49,7 +57,7 @@ object Outgoing {
         return (0 until list.length()).map { list.getJSONObject(it) }.map { o ->
             val open = o.getJSONArray("open")
             Message(o.getString("key"), o.getString("number"), o.getLong("thread"), o.getString("text"), o.getLong("date"),
-                (0 until open.length()).map { open.getInt(it) }.toSet(), o.getString("state"), o.getString("error"))
+                (0 until open.length()).map { open.getInt(it) }.toSet(), o.getString("state"), o.getString("error"), o.optBoolean("picture"))
         }.filter { System.currentTimeMillis() - it.date < KEEP_MS }
     }
 
@@ -95,15 +103,69 @@ object Outgoing {
         return message.thread
     }
 
-    /** The network's answer for one part of a text. Blocking: tells the PC, or the user here if that fails. */
-    fun result(ctx: Context, key: String, part: Int, code: Int) {
+    private fun file(ctx: Context, key: String, end: String) = File(File(ctx.filesDir, "outgoing").apply { mkdirs() }, "$key.$end")
+
+    /** The picture of a message that Android hasn't stored. */
+    fun picture(ctx: Context, key: String): ByteArray =
+        file(ctx, key.filter { it.isLetterOrDigit() }, "picture").takeIf { it.isFile }?.readBytes() ?: throw IOException("This picture is gone.")
+
+    /** Like [send], with a picture that [download] fetches from the PC. */
+    @Suppress("DEPRECATION")
+    fun sendPicture(ctx: Context, number: String, text: String, key: String, download: (OutputStream) -> Unit): Long {
+        val to = if ('@' in number) number.trim() else number.filter { it in '0'..'9' || it == '+' }
+        if (to.none { it.isDigit() || it == '@' }) throw IOException("This sender can't get an answer.")
+        if (key.isEmpty() || !key.all { it.isLetterOrDigit() }) throw IOException("Nothing to send.")
+        fun known() = load(ctx).firstOrNull { it.key == key && it.state != FAILED }
+        synchronized(this) { known() }?.let { return it.thread }
+
+        val sms = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
+        val rules = runCatching { sms.carrierConfigValues }.getOrNull()
+        if (rules?.getBoolean(SmsManager.MMS_CONFIG_MMS_ENABLED, true) == false) throw IOException("Your mobile plan doesn't allow picture messages.")
+        // Many networks and older phones refuse more than 1 MB, whatever the SIM card says.
+        val limit = (rules?.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 0)?.takeIf { it > 0 } ?: (300 shl 10)).coerceIn(50 shl 10, 1 shl 20)
+        val original = file(ctx, key, "original")
+        val picture = file(ctx, key, "picture")
+        val pdu = file(ctx, key, "pdu")
+        try {
+            original.outputStream().use(download)
+            val small = Pictures.forMessage(original.readBytes(), limit - text.toByteArray().size - 2048)
+            val message = synchronized(this) {
+                known()?.let { return it.thread }
+                File(ctx.filesDir, "outgoing").listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > KEEP_MS }?.forEach { it.delete() }
+                val thread = runCatching { Telephony.Threads.getOrCreateThreadId(ctx, number) }.getOrDefault(-1L)
+                val new = Message(key, number, thread, text, System.currentTimeMillis(), setOf(0), SENDING, "", picture = true)
+                picture.writeBytes(small)
+                pdu.writeBytes(MmsPdu.build(new.mark, to, text, Pictures.isGif(small), small))
+                save(ctx, load(ctx).filter { it.key != key } + new)
+                new
+            }
+            val answer = Intent(ctx, SmsSentReceiver::class.java).setData(Uri.parse("$PICTURE:$key/0"))
+            // Changeable, because Android adds the network's answer. It can only reach this app's own receiver.
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            try {
+                sms.sendMultimediaMessage(ctx, FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", pdu), null, null,
+                    PendingIntent.getBroadcast(ctx, 0, answer, flags))
+            } catch (e: Exception) {
+                synchronized(this) { save(ctx, load(ctx).filter { it.key != key }) }
+                picture.delete()
+                pdu.delete()
+                throw e
+            }
+            return message.thread
+        } finally {
+            original.delete()
+        }
+    }
+
+    /** The network's answer for one part of a text, or for a picture message: [problem] is empty if it was sent. Blocking: tells the PC, or the user here if that fails. */
+    fun result(ctx: Context, key: String, part: Int, problem: String) {
         val now = synchronized(this) {
             val list = load(ctx)
             val m = list.firstOrNull { it.key == key } ?: return
             if (m.state != SENDING) return
             val open = m.open - part
             val new = when {
-                code != Activity.RESULT_OK -> m.with(open, FAILED, reason(code))
+                problem.isNotEmpty() -> m.with(open, FAILED, problem)
                 open.isEmpty() -> m.with(open, SENT, "")
                 else -> m.with(open, SENDING, "")
             }
@@ -111,18 +173,36 @@ object Outgoing {
             new
         }
         if (now.state == SENDING) return
+        if (now.picture) {
+            file(ctx, key, "pdu").delete()
+            if (now.state == SENT) file(ctx, key, "picture").delete()  // Android has stored it with the message
+        }
         val name = Texts.name(ctx, now.number)
         // Not through Link.send: a PC that just fell asleep still looks connected, and the news would be lost.
         val told = Link.api?.let { api ->
             val status = Link.event("sms.status").put("state", now.state).put("number", now.number).put("name", name)
-                .put("text", now.text.take(200)).put("error", now.error)
+                .put("text", now.preview.take(200)).put("error", now.error).put("picture", now.picture)
             runCatching { api.linkTell(JSONArray().put(status).put(Link.event("sms.changed"))) }.isSuccess
         } ?: false
         if (!told && now.state == FAILED)
-            Notifications(ctx).result("Your text to ${name.ifEmpty { now.number }} was not sent", now.error, Notifications.ID_TEXT)
+            Notifications(ctx).result("Your ${if (now.picture) "picture" else "text"} to ${name.ifEmpty { now.number }} was not sent", now.error, Notifications.ID_TEXT)
     }
 
-    private fun reason(code: Int) = when (code) {
+    const val PICTURE = "sent-picture"
+
+    fun pictureProblem(code: Int, answer: ByteArray?) = when (code) {
+        Activity.RESULT_OK -> if (MmsPdu.accepted(answer)) "" else "The mobile network didn't accept it."
+        SmsManager.MMS_ERROR_INVALID_APN, SmsManager.MMS_ERROR_CONFIGURATION_ERROR ->
+            "The phone isn't set up for picture messages. Try sending one on the phone."
+        SmsManager.MMS_ERROR_NO_DATA_NETWORK, SmsManager.MMS_ERROR_UNABLE_CONNECT_MMS ->
+            "The phone couldn't reach the mobile network. Picture messages need mobile data."
+        12 -> "Mobile data is off on the phone. Picture messages need it."  // MMS_ERROR_DATA_DISABLED, Android 13
+        SmsManager.MMS_ERROR_HTTP_FAILURE -> "The mobile network didn't accept it."
+        else -> "The phone couldn't send it (error $code)."
+    }
+
+    fun textProblem(code: Int) = when (code) {
+        Activity.RESULT_OK -> ""
         SmsManager.RESULT_ERROR_RADIO_OFF -> "The phone is in airplane mode."
         SmsManager.RESULT_ERROR_NO_SERVICE -> "The phone has no signal."
         SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> "Android stopped it: too many texts in a short time."
@@ -133,16 +213,17 @@ object Outgoing {
     }
 }
 
-/** Android reports here whether a text was sent. Works without the connection to the PC, too. */
+/** Android reports here whether a text or picture was sent. Works without the connection to the PC, too. */
 class SmsSentReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val parts = intent.data?.schemeSpecificPart ?: return
         val part = parts.substringAfterLast('/').toIntOrNull() ?: return
-        val code = resultCode
+        val problem = if (intent.data?.scheme == Outgoing.PICTURE) Outgoing.pictureProblem(resultCode, intent.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA))
+            else Outgoing.textProblem(resultCode)
         val pending = goAsync()
         Thread {
             try {
-                Outgoing.result(context.applicationContext, parts.substringBeforeLast('/'), part, code)
+                Outgoing.result(context.applicationContext, parts.substringBeforeLast('/'), part, problem)
             } finally {
                 pending.finish()
             }

@@ -25,6 +25,8 @@ from .storage import safe_component
 PING_SECONDS = 40          # keeps the connection (and Wi-Fi routers' tables) alive
 REQUEST_TIMEOUT = 25
 MAX_NOTIFICATIONS = 200
+PICTURE_TIMEOUT = 120      # the phone fetches the picture and makes it smaller before it answers
+MAX_PICTURE = 30 << 20     # the phone reads it into its memory
 MAX_TEXT = 1 << 20         # clipboard texts, messages
 _CLOSE = object()
 
@@ -280,8 +282,9 @@ class LinkManager:
         self._emit("sms.changed", s.device_id)
 
     def _on_sms_status(self, s: Session, e: dict):
-        """The mobile network's answer to a text that was sent from here."""
-        self._emit("sms.status", s.device_id, {k: str(e.get(k) or "")[:300] for k in ("state", "number", "name", "text", "error")})
+        """The mobile network's answer to a text or picture that was sent from here."""
+        self._emit("sms.status", s.device_id, {**{k: str(e.get(k) or "")[:300] for k in ("state", "number", "name", "text", "error")},
+                                               "picture": e.get("picture") is True})
 
     def _on_call(self, s: Session, e: dict):
         state = str(e.get("state"))
@@ -337,11 +340,37 @@ class LinkManager:
 
     def fetch_file(self, device_id: str, phone_path: str, size: int = 0, folder: Path | None = None) -> dict:
         """Asks the phone for one of its files.  Not for the GUI thread."""
-        name = phone_path.rsplit("/", 1)[-1]
+        return self._fetch(device_id, phone_path.rsplit("/", 1)[-1], size, folder, "files.get", path=phone_path)
+
+    def fetch_picture(self, device_id: str, picture: str, name: str, folder: Path | None = None) -> dict:
+        """Saves a picture from a message as it is on the phone.  Not for the GUI thread."""
+        return self._fetch(device_id, name, 0, folder, "sms.picture", picture=picture)
+
+    def send_picture(self, device_id: str, number: str, text: str, key: str, path: Path) -> dict:
+        """Sends a picture message.  The phone makes the picture as small as the mobile network wants it, and answers
+        when Android has it; whether it was sent comes later, as "sms.status".  Not for the GUI thread."""
+        path = Path(path)
+        size = path.stat().st_size if path.is_file() else 0
+        if not size:
+            raise LinkError("This picture can't be read.")
+        if size > MAX_PICTURE:
+            raise LinkError(f"This picture is too large for a message (more than {MAX_PICTURE >> 20} MB).")
+        t = self._transfer(device_id, "out", path.name, size, path=str(path))
+        try:
+            reply = self.request(device_id, "mms.send", timeout=PICTURE_TIMEOUT, number=number, text=text, key=key,
+                                 transfer=t["id"], size=size)
+        except LinkError as e:
+            self._finish(t, str(e))
+            raise
+        t["done"] = size
+        self._finish(t)
+        return reply
+
+    def _fetch(self, device_id: str, name: str, size: int, folder: Path | None, type_: str, **fields) -> dict:
         t = self._transfer(device_id, "in", name, size, folder=folder)
         self._emit("transfer", device_id, t)
         try:
-            self.request(device_id, "files.get", path=phone_path, transfer=t["id"])
+            self.request(device_id, type_, transfer=t["id"], **fields)
         except LinkError as e:
             if t["state"] == "waiting":
                 self._finish(t, str(e))

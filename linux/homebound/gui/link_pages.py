@@ -8,10 +8,10 @@ import threading
 import time
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk, Pango
 
 from ..link import LinkError, same_number
-from .window import Section, action_row, human, when
+from .window import Section, action_row, file_names, human, when
 
 FEATURE_NAMES = {"notifications": "notifications", "messages": "text messages", "calls": "calls", "files": "files",
                  "media": "music", "clipboard": "the clipboard", "ring": "“Find my phone”"}
@@ -42,6 +42,14 @@ def open_file(win, path: str) -> None:
 
 def show_in_folder(win, path: str) -> None:
     Gtk.FileLauncher.new(Gio.File.new_for_path(path)).open_containing_folder(win, None, None)
+
+
+def texture(jpeg: str) -> Gdk.Texture | None:
+    """A picture from the phone, base64."""
+    try:
+        return Gdk.Texture.new_from_bytes(GLib.Bytes.new(base64.b64decode(jpeg)))
+    except (ValueError, GLib.Error):
+        return None
 
 
 class LinkPage(Adw.Bin):
@@ -251,9 +259,14 @@ class MessagesPage(LinkPage):
         self.current: dict | None = None     # {"id": thread or None, "number", "name"}
         self.oldest = None
         self.contacts: list[dict] | None = None
-        self.sending: tuple | None = None    # (number, text, key, time) of a text the phone hasn't confirmed to have
+        self.sending: tuple | None = None    # (number, text, picture, key, time) of a message the phone hasn't confirmed to have
         self.device: str | None = None       # the phone these conversations are from
-        self.drafts: dict[str, str] = {}     # number -> text that was typed but not sent
+        self.drafts: dict[str, tuple] = {}   # number -> (text, picture) that were not sent
+        self.picture: Path | None = None     # goes with the next message
+        self.sent_pictures: dict[str, Path] = {}         # key -> picture, to try again
+        self.thumbs: dict[str, Gdk.Texture] = {}         # small pictures from messages; only in memory
+        self.wanted: list[tuple[str, PictureTile]] = []  # still to be asked for, one after the other
+        self.fetching = False
 
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.list.connect("row-activated", lambda _l, row: self.open(row.thread))
@@ -271,9 +284,20 @@ class MessagesPage(LinkPage):
         self.entry.connect("activate", lambda *_: self._send())
         self.send_button = Gtk.Button(label="Send", css_classes=["suggested-action"])
         self.send_button.connect("clicked", lambda *_: self._send())
-        write = Gtk.Box(spacing=8)
-        write.append(self.entry)
-        write.append(self.send_button)
+        self.attach_button = icon_button("image-x-generic-symbolic", "Add a picture. It is sent as an MMS, which your mobile plan may charge for",
+                                         self._choose_picture)
+        self.preview = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, width_request=64, height_request=48, can_shrink=True)
+        self.preview_name = label("", "caption", ellipsize=Pango.EllipsizeMode.MIDDLE, xalign=0, hexpand=True)
+        self.attached = Gtk.Box(spacing=8, visible=False)
+        for w in (Adw.Clamp(child=self.preview, maximum_size=64), self.preview_name,
+                  icon_button("window-close-symbolic", "Remove the picture", lambda: self._attach(None))):
+            self.attached.append(w)
+        line = Gtk.Box(spacing=8)
+        for w in (self.attach_button, self.entry, self.send_button):
+            line.append(w)
+        write = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        write.append(self.attached)
+        write.append(line)
         # A text can only go to one person.  In a group the others wouldn't see it, so it can't be written here.
         group = Gtk.Box(spacing=8)
         self.group_note = label("", "dim-label", wrap=True, xalign=0, hexpand=True)
@@ -305,7 +329,9 @@ class MessagesPage(LinkPage):
         self.contacts = None
         if self.device != self.win.device_id:  # another phone: nothing on screen belongs to it
             self.device, self.current, self.threads, self.drafts = self.win.device_id, None, [], {}
+            self.thumbs, self.wanted, self.sent_pictures = {}, [], {}
             self.entry.set_text("")
+            self._attach(None)
             clear(self.list)
             clear(self.bubbles)
             self.right.set_visible_child_name("empty")
@@ -357,9 +383,11 @@ class MessagesPage(LinkPage):
     def open(self, t: dict):
         # What was typed stays with its conversation; it must not go to the next person.
         if self.current and self.current["number"]:
-            self.drafts[self.current["number"]] = self.entry.get_text()
+            self.drafts[self.current["number"]] = (self.entry.get_text(), self.picture)
         self.current = t
-        self.entry.set_text(self.drafts.pop(t["number"], ""))
+        text, picture = self.drafts.pop(t["number"], ("", None))
+        self.entry.set_text(text)
+        self._attach(picture)
         group = t.get("group") or []
         self.title.set_label(t["name"] or t["number"] or "Unknown")
         self.title.set_tooltip_text("\n".join(f"{p['name']} {p['number']}".strip() for p in group) or t["number"])
@@ -372,7 +400,7 @@ class MessagesPage(LinkPage):
             row.person = p
             self.members.append(row)
         self.bottom.set_visible_child_name("group" if group else "write")
-        self.entry.set_sensitive(bool(t["number"]))
+        self._can_write(bool(t["number"]))
         self.right.set_visible_child_name("talk")
         self.split.set_show_content(True)
         clear(self.bubbles)
@@ -404,7 +432,7 @@ class MessagesPage(LinkPage):
                 self.bubbles.prepend(more)
             if not before:
                 GLib.timeout_add(60, self._to_end)
-        self.ask("sms.messages", on, thread=thread, **fields)
+        self.ask("sms.messages", on, thread=thread, pictures=True, **fields)
 
     def _to_end(self):
         adj = self.scroller.get_vadjustment()
@@ -416,10 +444,18 @@ class MessagesPage(LinkPage):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, halign=side)
         if m.get("from"):
             box.append(label(m["from"], "caption-heading", "dim-label", halign=side))
-        text = label(m["text"], "card", "bubble", *(["sent"] if m["sent"] else []), wrap=True, xalign=0, selectable=True,
-                     max_width_chars=46, halign=side)
-        text.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        box.append(text)
+        pictures = m.get("pictures") or []
+        for p in pictures:
+            tile = PictureTile(lambda t, p=p: PictureDialog(self.win, p, m["date"], t.texture).present(self.win), halign=side)
+            box.append(tile)
+            self.wanted.append((p["id"], tile))
+        if pictures:
+            GLib.idle_add(self._next_picture)
+        if m["text"] or not pictures:
+            text = label(m["text"], "card", "bubble", *(["sent"] if m["sent"] else []), wrap=True, xalign=0, selectable=True,
+                         max_width_chars=46, halign=side)
+            text.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            box.append(text)
         # Phones before 1.3 only know "failed".
         state, date = m.get("state") or ("failed" if m.get("failed") else ""), when(m["date"] / 1000)
         if state not in ("failed", "unconfirmed"):
@@ -429,18 +465,75 @@ class MessagesPage(LinkPage):
         why = m.get("error") or "Check it on the phone."
         box.append(label(f"{'Not sent' if state == 'failed' else 'Not confirmed'} · {date}\n{why}", "caption",
                          "error" if state == "failed" else "warning", wrap=True, max_width_chars=46, xalign=1, halign=side))
-        if not m.get("mms") and self.current and self.current["number"]:
+        picture = self.sent_pictures.get(m.get("key"))  # one that was chosen on the phone can only be sent again there
+        if (picture or not m.get("mms")) and self.current and self.current["number"]:
             again = Gtk.Button(label="Try Again", halign=side, css_classes=["flat", "caption"])
-            again.connect("clicked", lambda b: (b.set_sensitive(False), self._send_text(m["text"], lambda _e: b.set_sensitive(True))))
+            again.connect("clicked", lambda b: (b.set_sensitive(False), self._deliver(m["text"], picture, lambda _e: b.set_sensitive(True))))
             box.append(again)
         return box
 
+    def _next_picture(self):
+        """Fetches the small pictures one by one, the newest first."""
+        while self.wanted and not self.fetching:
+            pid, tile = self.wanted.pop()
+            if pid in self.thumbs:
+                tile.show(self.thumbs[pid])
+            elif tile.get_root():            # else its conversation isn't open any more
+                self.fetching = True
+                self._fetch_picture(pid, tile)
+        return False
+
+    def _fetch_picture(self, pid, tile):
+        def on(r):
+            t = texture(r.get("jpeg", ""))
+            if t:
+                self.thumbs[pid] = t
+                while len(self.thumbs) > 200:
+                    del self.thumbs[next(iter(self.thumbs))]
+            tile.show(t)
+
+        def done(error):
+            self.fetching = False
+            if error:
+                tile.show(None)
+            self._next_picture()
+        device = self.win.device_id
+        self.win.run(lambda: self.link.request(device, "sms.picture", picture=pid, size=480), on, done, quiet=True)
+
+    def _can_write(self, yes: bool):
+        for w in (self.entry, self.attach_button, self.send_button):
+            w.set_sensitive(yes)
+
+    def _choose_picture(self):
+        talk = self.current
+
+        def chosen(dialog, result):
+            try:
+                paths = file_names([dialog.open_finish(result)])
+            except GLib.Error:
+                return
+            if paths and self.current is talk:
+                self._attach(Path(paths[0]))
+        only = Gtk.FileFilter(name="Pictures")
+        only.add_mime_type("image/*")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(only)
+        Gtk.FileDialog(title="Choose a Picture", modal=True, filters=filters).open(self.win, None, chosen)
+
+    def _attach(self, path: Path | None):
+        self.picture = path
+        self.attached.set_visible(path is not None)
+        self.preview.set_filename(str(path) if path else None)
+        self.preview_name.set_label(path.name if path else "")
+        if path:
+            self.entry.grab_focus()
+
     def _send(self):
         text = self.entry.get_text().strip()
-        if not text or not self.current or not self.current["number"]:
+        if not (text or self.picture) or not self.current or not self.current["number"]:
             return
         number = self.current["number"]
-        self.entry.set_sensitive(False)
+        self._can_write(False)
 
         def done(error):
             here = self.current and self.current["number"] == number
@@ -448,19 +541,24 @@ class MessagesPage(LinkPage):
                 if not error:
                     self.drafts.pop(number, None)
                 return
-            self.entry.set_sensitive(True)
+            self._can_write(True)
             self.entry.grab_focus()
             if not error:
                 self.entry.set_text("")
-        self._send_text(text, done)
+                self._attach(None)
+        self._deliver(text, self.picture, done)
 
-    def _send_text(self, text: str, on_done=None):
-        """The phone answers at once that it has the text.  Whether it was sent shows in the conversation."""
-        talk = self.current
+    def _deliver(self, text: str, picture: Path | None, on_done=None):
+        """The phone answers as soon as Android has the message.  Whether it was sent shows in the conversation."""
+        talk, device = self.current, self.win.device_id
         # When that answer got lost, sending the same text again must not make the phone send it twice.
         # Much later, the same words are a new text.
-        if not self.sending or self.sending[:2] != (talk["number"], text) or time.monotonic() - self.sending[3] > 600:
-            self.sending = (talk["number"], text, secrets.token_hex(8), time.monotonic())
+        what = (talk["number"], text, picture)
+        if not self.sending or self.sending[:3] != what or time.monotonic() - self.sending[4] > 600:
+            self.sending = (*what, secrets.token_hex(8), time.monotonic())
+        key = self.sending[3]
+        if picture:
+            self.sent_pictures[key] = picture
 
         def on(r):
             self.sending = None
@@ -468,7 +566,10 @@ class MessagesPage(LinkPage):
                 talk["id"] = r["thread"]     # a new conversation
             if self.current is talk:
                 self._load_messages()
-        self.win.ask("sms.send", on, on_done, number=talk["number"], text=text, key=self.sending[2])
+        if picture:
+            self.win.run(lambda: self.link.send_picture(device, talk["number"], text, key, picture), on, on_done)
+        else:
+            self.win.ask("sms.send", on, on_done, number=talk["number"], text=text, key=key)
 
     def _new(self):
         def show(r=None):
@@ -479,6 +580,76 @@ class MessagesPage(LinkPage):
             self.ask("contacts", show)
         else:
             show()
+
+
+class PictureTile(Gtk.Button):
+    """A picture in a conversation.  Always equally high, so nothing moves when the pictures arrive."""
+    HEIGHT, WIDEST = 180, 300
+
+    def __init__(self, clicked, **props):
+        super().__init__(css_classes=["card", "picture"], overflow=Gtk.Overflow.HIDDEN, tooltip_text="Show the picture larger",
+                         sensitive=False, **props)
+        self.texture = None
+        self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, width_request=120, height_request=self.HEIGHT,
+                                   alternative_text="Picture")
+        self.set_child(self.picture)
+        self.connect("clicked", clicked)
+
+    def show(self, texture: Gdk.Texture | None):
+        if not texture:
+            self.set_child(label("This picture is only\non the phone.", "dim-label", "caption", width_request=160,
+                                 height_request=self.HEIGHT, justify=Gtk.Justification.CENTER))
+            return
+        w, h = texture.get_width(), texture.get_height()
+        scale = min(self.HEIGHT / h, self.WIDEST / w)
+        # As large as it should be here, but with all its pixels for sharp screens.
+        size = Graphene.Size().init(w * scale, h * scale)
+        snapshot = Gtk.Snapshot()
+        snapshot.append_texture(texture, Graphene.Rect().init(0, 0, size.width, size.height))
+        self.texture = texture
+        self.picture.set_size_request(max(48, int(size.width)), self.HEIGHT)
+        self.picture.set_paintable(snapshot.to_paintable(size))
+        self.set_sensitive(True)
+
+
+class PictureDialog(Adw.Dialog):
+    def __init__(self, win, picture: dict, date: float, small: Gdk.Texture):
+        super().__init__(title="Picture", content_width=760, content_height=640)
+        self.win, self.picture, self.date, self.device = win, picture, date, win.device_id
+        self.view = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, vexpand=True, paintable=small,
+                                alternative_text="Picture", margin_start=12, margin_end=12, margin_bottom=12)
+        self.save = Gtk.Button(label="Save", tooltip_text="Save it in Downloads")
+        self.save.connect("clicked", lambda *_: self._save())
+        header = Adw.HeaderBar()
+        header.pack_start(self.save)
+        view = Adw.ToolbarView()
+        view.add_top_bar(header)
+        self.toasts = Adw.ToastOverlay(child=self.view)
+        view.set_content(self.toasts)
+        self.set_child(view)
+
+        def on(r):
+            large = texture(r.get("jpeg", ""))
+            if large:
+                self.view.set_paintable(large)
+        win.run(lambda: win.core.link.request(self.device, "sms.picture", picture=picture["id"], size=1600), on, quiet=True)
+
+    def _save(self):
+        self.save.set_sensitive(False)
+        kind = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/svg+xml": "svg"}.get(
+            self.picture["type"], "".join(c for c in self.picture["type"].rsplit("/", 1)[-1] if c.isalnum())[:8] or "jpg")
+        name = time.strftime("Picture %Y-%m-%d %H.%M.", time.localtime(self.date / 1000)) + kind
+
+        def on(t):
+            toast = Adw.Toast(use_markup=False, title=f"Saved {Path(t['path']).name}", button_label="Open", timeout=4)
+            toast.connect("button-clicked", lambda *_: open_file(self.win, t["path"]))
+            self.toasts.add_toast(toast)
+
+        def done(error):
+            self.save.set_sensitive(True)
+            if error:
+                self.toasts.add_toast(Adw.Toast(use_markup=False, title=error, timeout=4))
+        self.win.run(lambda: self.win.core.link.fetch_picture(self.device, self.picture["id"], name), on, done, quiet=True)
 
 
 class ContactDialog(Adw.Dialog):

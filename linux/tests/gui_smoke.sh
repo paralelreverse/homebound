@@ -82,6 +82,13 @@ click 330 215 2; xdotool type --delay 40 "only for Ana"
 click 330 268 2; asked '"thread": 2'; xdotool key Return; sleep 2; shot 5f-other-person
 grep -q "only for Ana" "$OUT/asked.txt" && fail "a text typed for one person was sent to another"
 click 330 215 2; shot 5g-draft-kept; xdotool key Return; asked '"number": "+15550101", "text": "only for Ana"'
+# pictures: small in the conversation, larger with a click, saved from there; then the saved one is sent, and again after it failed
+click 330 375 3; asked '"picture": "14"'; asked '"picture": "gone"'; shot 5h-pictures
+click 660 480 2; asked '"size": 1600'; shot 5i-picture; xdotool key Tab; sleep 0.3; xdotool key Return; sleep 2; shot 5j-picture-saved
+saved=$(find "$HOME" -name 'Picture 20*.png' 2>/dev/null | head -1); [ -n "$saved" ] || fail "the picture was not saved"
+xdotool key Escape; sleep 1; click 330 215 2; click 580 762 3; shot 5k-choose-picture
+xdotool type --delay 40 "$saved"; sleep 1; xdotool key Return; sleep 2; shot 5l-picture-chosen
+xdotool type --delay 40 "Look"; xdotool key Return; asked '"mms.send"'; sleep 4; shot 5m-picture-not-sent
 page notifications; shot 6-notifications
 page files; asked '"path": ""'; click 560 230 2; asked '"path": "primary"'; shot 7-files
 page phones; shot 8-phones

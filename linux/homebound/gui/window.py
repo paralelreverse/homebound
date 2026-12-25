@@ -131,6 +131,7 @@ class Attention:
 CSS = """
 .bubble { padding: 8px 12px; border-radius: 14px; }
 .bubble.sent { background: var(--accent-bg-color); color: var(--accent-fg-color); }
+.picture { padding: 0; border-radius: 14px; }
 """
 
 # (id, title, icon); None starts the next group
@@ -322,23 +323,28 @@ class MainWindow(Adw.ApplicationWindow):
     def ask(self, type_: str, on_answer=None, on_done=None, **fields) -> None:
         """Asks the phone in the background.  on_answer(reply) after success, on_done(error or None) always."""
         device = self.device_id
+        self.run(lambda: self.core.link.request(device, type_, **fields), on_answer, on_done)
+
+    def run(self, work, on_answer=None, on_done=None, quiet: bool = False) -> None:
+        """Like ask(), for anything that takes a while and may raise a LinkError.  quiet: don't show errors."""
+        device = self.device_id
 
         def finish(reply, error):
             if error:
-                self.toast(error)
+                if not quiet:
+                    self.toast(error)
             elif on_answer and device == self.device_id:  # not when another phone was chosen meanwhile
                 on_answer(reply)
             if on_done:
                 on_done(error)
             return False
 
-        def work():
+        def thread():
             try:
-                reply = self.core.link.request(device, type_, **fields)
-                GLib.idle_add(finish, reply, None)
-            except LinkError as e:
+                GLib.idle_add(finish, work(), None)
+            except (LinkError, OSError) as e:
                 GLib.idle_add(finish, None, str(e))
-        threading.Thread(target=work, daemon=True).start()
+        threading.Thread(target=thread, daemon=True).start()
 
     def send_files(self, paths, folder: str = "") -> None:
         sent = 0

@@ -8,6 +8,7 @@ import android.provider.Telephony.Mms
 import android.provider.Telephony.Sms
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import kotlin.math.abs
 
 /** Text messages and contact names for the PC. */
@@ -88,7 +89,7 @@ object Texts {
                 val sent = c.getInt(3) != Mms.MESSAGE_BOX_INBOX
                 if (thread !in members) members[thread] = groupOf(ctx, id, sent).orEmpty()
                 if (old != null && old.date >= date) continue
-                threads[thread] = T(date, mmsText(ctx, id), old?.address?.ifEmpty { null } ?: mmsAddress(ctx, id, sent),
+                threads[thread] = T(date, content(ctx, id).let { (text, pictures) -> if (pictures.isEmpty()) text else withPicture(text, pictures.size) }, old?.address?.ifEmpty { null } ?: mmsAddress(ctx, id, sent),
                     mmsState(c.getInt(3)), old?.unread ?: 0)
             }
         }
@@ -96,7 +97,7 @@ object Texts {
         for (o in Outgoing.unsent(ctx)) {
             val old = threads[o.thread]
             if (old == null || old.date < o.date)
-                threads[o.thread] = T(o.date, o.text, old?.address?.ifEmpty { null } ?: o.number, o.shown, old?.unread ?: 0)
+                threads[o.thread] = T(o.date, o.preview, old?.address?.ifEmpty { null } ?: o.number, o.shown, old?.unread ?: 0)
         }
         val names = HashMap<String, String>()
         return JSONObject().put("threads", JSONArray(threads.entries.sortedByDescending { it.value.date }.take(100).map { (id, t) ->
@@ -133,8 +134,9 @@ object Texts {
     private fun JSONObject.putState(state: String, error: String = "") =
         put("sent", state.isNotEmpty()).put("state", state).put("failed", state == Outgoing.FAILED).put("error", error)
 
-    /** One page of a conversation, oldest first; [before] is the date of the oldest message already shown. */
-    fun messages(ctx: Context, thread: Long, before: Long): JSONObject {
+    /** One page of a conversation, oldest first; [before] is the date of the oldest message already shown.
+     * [showPictures]: the PC can show pictures (since 1.4); otherwise the text says that there are some. */
+    fun messages(ctx: Context, thread: Long, before: Long, showPictures: Boolean): JSONObject {
         val list = ArrayList<JSONObject>()
         // In a group, say who wrote each message.
         val all = people(ctx, thread)[thread]
@@ -153,7 +155,8 @@ object Texts {
         // Texts sent for the PC: add the ones Android hasn't stored yet, and why others failed.
         val oldest = if (list.size >= PAGE) list.last().getLong("date") else 0
         val mine = list.filter { it.getBoolean("sent") }.toMutableList()
-        for (o in Outgoing.of(ctx, thread)) {
+        val (sentPictures, sentTexts) = Outgoing.of(ctx, thread).partition { it.picture }
+        for (o in sentTexts) {
             // The same words may be there twice: failed, and sent on the second try.
             val stored = mine.filter { it.getString("text") == o.text && it.getBoolean("failed") == (o.state == Outgoing.FAILED) }
                 .minByOrNull { abs(it.getLong("date") - o.date) }?.takeIf { abs(it.getLong("date") - o.date) < 60_000 }
@@ -164,28 +167,63 @@ object Texts {
                 list += JSONObject().put("date", o.date).put("text", o.text).putState(o.shown, o.shownError)
             }
         }
-        ctx.contentResolver.query(Mms.CONTENT_URI, arrayOf(Mms.DATE, Mms._ID, Mms.MESSAGE_BOX), "${Mms.THREAD_ID}=? AND ${Mms.DATE}<=? AND ${Mms.MESSAGE_BOX}<>${Mms.MESSAGE_BOX_DRAFTS}",
+        fun JSONObject.putContent(text: String, pictures: List<Picture>) =
+            if (showPictures) put("text", text).put("pictures", JSONArray(pictures.map { JSONObject().put("id", it.id).put("type", it.type) }))
+            else put("text", listOfNotNull(text.ifEmpty { null }, attached(pictures.size).ifEmpty { null }).joinToString("\n"))
+        val waiting = sentPictures.associateBy { it.mark }.toMutableMap()
+        ctx.contentResolver.query(Mms.CONTENT_URI, arrayOf(Mms.DATE, Mms._ID, Mms.MESSAGE_BOX, Mms.TRANSACTION_ID), "${Mms.THREAD_ID}=? AND ${Mms.DATE}<=? AND ${Mms.MESSAGE_BOX}<>${Mms.MESSAGE_BOX_DRAFTS}",
             arrayOf("$thread", "${(before - 1) / 1000}"), "${Mms.DATE} DESC")?.use { c ->
             while (c.moveToNext() && c.position < PAGE) list += JSONObject().put("date", c.getLong(0) * 1000)
-                .put("text", mmsText(ctx, c.getLong(1))).putState(mmsState(c.getInt(2))).put("mms", true)
+                .apply { content(ctx, c.getLong(1)).let { (text, pictures) -> putContent(text, pictures) } }
+                .apply {
+                    val state = mmsState(c.getInt(2))
+                    val o = c.getString(3)?.let { waiting.remove(it) }
+                    putState(state, if (state == Outgoing.FAILED) o?.shownError.orEmpty() else "")
+                    if (o != null) put("key", o.key)
+                }.put("mms", true)
                 .putFrom(if (all != null) all.size > 1 else groupOf(ctx, c.getLong(1), sent = false) != null) { mmsPeople(ctx, c.getLong(1)).first }
         }
+        for (o in waiting.values) if (o.state != Outgoing.SENT && before == Long.MAX_VALUE && o.date >= oldest)
+            list += JSONObject().put("date", o.date).putContent(o.text, listOf(Picture("out:${o.key}", "image/jpeg")))
+                .putState(o.shown, o.shownError).put("mms", true).put("key", o.key)
         list.sortByDescending { it.getLong("date") }
         return JSONObject().put("messages", JSONArray(list.take(PAGE).reversed())).put("more", list.size >= PAGE)
     }
 
-    private fun mmsText(ctx: Context, id: Long): String {
+    private class Picture(val id: String, val type: String)
+
+    private fun attached(n: Int) = if (n == 0) "" else if (n == 1) "[Attachment: see the phone]" else "[$n attachments: see the phone]"
+
+    /** For the list of conversations. */
+    fun withPicture(text: String, n: Int = 1) = "${if (n == 1) "[Picture]" else "[$n pictures]"} $text".trim()
+
+    /** The text of a picture message, and its pictures. Anything else in it (a video, a contact) is only mentioned. */
+    private fun content(ctx: Context, id: Long): Pair<String, List<Picture>> {
         val texts = ArrayList<String>()
-        var media = 0
-        ctx.contentResolver.query(Uri.parse("content://mms/$id/part"), arrayOf("ct", "text"), null, null, null)?.use { c ->
-            while (c.moveToNext()) when (c.getString(0)) {
-                "text/plain" -> c.getString(1)?.let { texts += it }
-                "application/smil" -> {}
-                else -> media++
+        val pictures = ArrayList<Picture>()
+        var others = 0
+        ctx.contentResolver.query(Uri.parse("content://mms/$id/part"), arrayOf("ct", "text", "_id"), null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val type = c.getString(0).orEmpty().lowercase()
+                when {
+                    type == "text/plain" -> c.getString(1)?.let { texts += it }
+                    type == "application/smil" -> {}
+                    type.startsWith("image/") -> pictures += Picture(c.getString(2), type)
+                    else -> others++
+                }
             }
         }
-        if (media > 0) texts += if (media == 1) "[Attachment: see the phone]" else "[$media attachments: see the phone]"
-        return texts.joinToString("\n")
+        if (others > 0) texts += attached(others)
+        return texts.joinToString("\n") to pictures
+    }
+
+    /** The bytes of a picture that [messages] named. */
+    fun picture(ctx: Context, id: String): ByteArray {
+        if (id.startsWith("out:")) return Outgoing.picture(ctx, id.substring(4))
+        val part = Uri.parse("content://mms/part/${id.toLongOrNull() ?: throw IOException("This picture is gone.")}")
+        val type = ctx.contentResolver.query(part, arrayOf("ct"), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        if (type?.startsWith("image/", ignoreCase = true) != true) throw IOException("This picture is gone.")
+        return ctx.contentResolver.openInputStream(part)?.use { it.readBytes() } ?: throw IOException("This picture is gone.")
     }
 
     /** The other person. In a sent message, "from" is the user. */
