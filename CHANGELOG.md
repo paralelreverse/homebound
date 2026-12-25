@@ -5,6 +5,16 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Uploads go on at once after Wi-Fi was lost** (claude)
+- When Wi-Fi dropped during an upload, the PC waited up to 5 minutes for the dead connection and refused the phone's next try
+  ("upload in progress on another connection"). Now the phone's newest connection counts, and the old one is ended. Only the PC changed.
+
+**Tested** (uploads after lost Wi-Fi)
+- 3 new server tests with a connection that goes silent, also with encryption; the two about continuing fail with the old code. All server tests on Linux.
+- Android 16 emulator with the unchanged phone app and the server on Linux, with encryption: Wi-Fi was cut during a 120 MB upload. The next
+  backup went on at once from 24 MB (before: refused for almost 6 minutes), and the file is identical.
+- **Not tested:** a real phone and Wi-Fi. On Windows, which isn't a supported server, the phone still has to wait.
+
 **Encrypted backups** (claude)
 - *Storage → Encrypt backups* (also on the admin page, and `homebound encryption on`): the backup drives then show neither the files nor
   their names. What is already backed up is converted in the background, on the mirror drive too, and back again when it is turned off.

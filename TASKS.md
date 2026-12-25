@@ -45,8 +45,6 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 - [ ] `browse-admin-page`: look through a backup on the admin page too (TrueNAS has no desktop app; the phone can do it).
 - [ ] `restore-old-version`: get back an older version of a changed file (`.versions`); browsing only shows the newest.
 - [ ] `browse-pc-pictures`: small pictures in the desktop app's backup window, as on the phone.
-- [ ] `upload-after-lost-wifi`: when Wi-Fi drops without a goodbye during an upload, the PC holds the file for up to 5 minutes and refuses the
-  phone's next try ("upload in progress on another connection"). The newest connection should win. Nothing is lost, it only delays the backup.
 - [ ] `encryption-moved-names`: a file that was moved on the phone is stored once, so `homebound decrypt` only knows its earlier name.
 - [ ] `gtk-keep-copies`: the desktop app has no switch for keeping the 1080p copies; only the admin page has.
 
