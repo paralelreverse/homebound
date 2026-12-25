@@ -45,7 +45,7 @@ All other calls send `Authorization: Bearer <device_id>.<device_key>`.
 | `POST /api/v1/files/check {files:[{path, sha256, size, category}]}` | → `{results:[{path, status: have/need/invalid}]}` (≤ 2000 per call) |
 | `POST /api/v1/uploads {path, category, size, mtime, sha256}` | → `{id, offset}`; an unfinished upload of the same file resumes |
 | `PUT /api/v1/uploads/<id>` + `X-Upload-Offset` | append bytes; wrong offset → `409 {offset}` |
-| `GET /api/v1/uploads/<id>` | → `{offset}` (resume after a dropped connection) |
+| `GET /api/v1/uploads/<id>` | → `{offset}` (resume after a dropped connection). It can be a little less than what was received: with encrypted backups, the PC only keeps whole pieces of 256 KB when it is restarted |
 | `POST /api/v1/uploads/<id>/complete` | PC verifies SHA-256, fsyncs, files it; `422` if corrupted |
 | `POST /api/v1/files/deleted {paths}` | marks files gone from the phone (the PC keeps them) |
 | `GET /api/v1/files/known?after=<path>` | the files the PC believes to be on this phone → `{items:[{path, category}], next}`. After `continued: true` the phone compares them once with what it really has, and reports the others with `files/deleted` |

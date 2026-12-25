@@ -5,6 +5,14 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**Encrypted backups** (claude)
+- *Storage → Encrypt backups* (also on the admin page, and `homebound encryption on`): the backup drives then show neither the files nor
+  their names. What is already backed up is converted in the background, on the mirror drive too, and back again when it is turned off.
+- The key is on the PC and, locked with the password, on every drive. A new password can be set as long as the PC works.
+- *Storage → Open an encrypted backup* and `homebound decrypt` get everything back with only the drive and the password.
+- AES-256-GCM from the OpenSSL that Python uses; no new dependency. Format: `docs/ENCRYPTION.md`. The phone app and the protocol didn't change.
+
+**Tested** (encrypted backups): in progress
 **Pictures in messages** (claude)
 - *Messages* on the PC shows the pictures in a conversation. A click shows one larger, and *Save* stores it in Downloads as it is on the phone.
 - Send a picture, with or without a text, to one person. The phone shrinks it to what the SIM card's settings allow (at most 1 MB), turns

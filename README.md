@@ -23,6 +23,8 @@ automatically every time you come home.
   SHA-256 before it counts as backed up.
 * **Several hard drives**: choose which drive stores which kind of data, overflow to the next drive
   when one is full or unplugged, and optionally mirror everything to a second drive.
+* **Encrypted backup drives, if you want**: a lost or stolen drive then shows neither your files nor their names.
+  See [Encrypted backups](#encrypted-backups).
 * **4K videos**: the original stays on your PC's drive in full quality. The GPU (VA-API on
   AMD/Intel, NVENC on NVIDIA) makes a 1080p copy, which replaces the original on the phone once the
   original is safely stored, so the phone keeps a watchable, much smaller version.
@@ -75,6 +77,7 @@ Releases page lets you check the downloads. For a NAS, see [truenas/README.md](t
 | `android/` | Android app (Kotlin, Jetpack Compose, WorkManager, OkHttp) |
 | `truenas/` | Docker image + compose file for TrueNAS SCALE, with its own [README](truenas/README.md) |
 | `docs/PROTOCOL.md` | network protocol |
+| `docs/ENCRYPTION.md` | encrypted backups: what they protect, and the file format |
 | `AGENTS.md`, `TASKS.md`, `CHANGELOG.md` | rules for AI agents working side by side, open tasks, what was done |
 | `tools/agents.py` | shows which agent is working on what |
 | `.github/workflows/build.yml` | tests and builds every pull request, and publishes releases |
@@ -168,7 +171,24 @@ answered there.
     .transcoded/...                                  ← 1080p copies, for restoring a new phone
 ```
 
-Files deleted on the phone are **kept** on the PC.
+Files deleted on the phone are **kept** on the PC. With encryption turned on, there is only an `Encrypted` folder instead.
+
+### Encrypted backups
+
+Off by default. *Storage → Encrypt backups → Turn On…* asks for a password and then encrypts everything on all backup
+drives, also what is already there. Backing up, restoring, the mirror drive and the backup check work as before, and
+nothing changes on the phone.
+
+* **Keep the password in a safe place, away from the PC.** The PC keeps the key, so you don't have to type anything while
+  it works, and you can set a new password there if you forget it. But if the PC is gone *and* the password is lost, nobody
+  can open the backup.
+* You can no longer look at your files with the file manager. Use the folder button next to the phone under *Phones*, or the phone.
+* **Without this PC:** install Proto-link on another one and use *Storage → Open an encrypted backup*, or run
+  `homebound decrypt <drive> <folder>`. The drive and the password are enough.
+* It protects the drives, not the PC. Files that were on a drive before stay recoverable with special tools
+  until the space is used again.
+
+What exactly is protected, and the file format: [docs/ENCRYPTION.md](docs/ENCRYPTION.md).
 
 ### Headless / without Flatpak
 
@@ -181,6 +201,8 @@ homebound add-location /mnt/hdd2/PhoneBackup
 homebound status            # shows location ids, and what needs attention
 homebound assign videos <id-of-hdd2>
 homebound mirror <id> | none
+homebound encryption        # is the backup encrypted?  Also: on | off | password
+homebound decrypt <drive> <folder>  # get the files back from an encrypted drive (needs only its password)
 homebound encoders          # detect VA-API / NVENC
 homebound serve             # run the server (e.g. from a systemd user service)
 homebound pair              # in a second terminal: prints the pairing QR code
@@ -202,7 +224,7 @@ On TrueNAS or Docker, see [truenas/README.md](truenas/README.md).
 
 ```sh
 cd linux
-python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py tests/test_browse.py tests/test_updates.py -v
+python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py tests/test_browse.py tests/test_updates.py tests/test_crypt.py -v
 ```
 
 The end-to-end test starts the real HTTPS server and acts like a phone. It covers pairing (one-time

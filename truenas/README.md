@@ -76,6 +76,11 @@ the certificate's fingerprint when pairing.
   (Or later: the phone's *May restore other phones' backups* switch.)
 * **Storage**: the datasets from `HOMEBOUND_LOCATIONS` are already added. Choose which one stores
   which kind of data, or pick a mirror.
+* **Encryption** (under *Storage*): encrypts what is stored on the backup datasets. The key is kept in `/config`, so this only
+  protects disks that are stolen, sold or sent in for repair if the settings dataset is on *another* pool. With everything
+  on one pool, use the encryption of TrueNAS (ZFS) for that instead. Files come back without the server with
+  `homebound decrypt`, see the main README. To run it in the container:
+  `docker exec -it homebound python3 -m homebound decrypt <backup folder> <folder for the files>`.
 * **Videos**: GPU detection, quality, and the conversion queue.
 * **Activity**: what happened, newest first.
 

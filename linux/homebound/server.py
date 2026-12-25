@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import select
 import socket
@@ -16,7 +17,9 @@ from pathlib import Path
 from . import APP_NAME
 from .certgen import server_ssl_context
 from .core import ApiError
+from .crypt import Damaged, SealedReader
 from .link import LinkError
+from .storage import StorageError
 
 log = logging.getLogger("homebound.server")
 
@@ -102,6 +105,9 @@ class Handler(BaseHTTPRequestHandler):
         except ApiError as e:
             self._drain_or_close()
             self._json({"error": e.code, "message": e.message, **e.extra}, e.status)
+        except StorageError as e:
+            self._drain_or_close()
+            self._json({"error": "storage_unavailable", "message": str(e)}, 507)
         except LinkError as e:
             self._drain_or_close()
             self._json({"error": "link", "message": str(e)}, 409)
@@ -155,12 +161,20 @@ class Handler(BaseHTTPRequestHandler):
     def _query(self) -> dict:
         return dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
 
-    def _send_file(self, path):
-        """Stream a file, honouring "Range: bytes=N-" so interrupted downloads resume, and "bytes=N-M" for a part."""
+    def _send_file(self, path, stored: bool = True):
+        """Stream a file, honouring "Range: bytes=N-" so interrupted downloads resume, and "bytes=N-M" for a part.
+        stored: it belongs to the backup, where files can be encrypted."""
         try:
-            size = path.stat().st_size
+            f = self.core.vault.open(path) if stored else open(path, "rb")
+        except Damaged as e:  # the phone tries again, and gets another copy then
+            self.close_connection = True
+            raise DriveError(str(e)) from None
         except OSError:
             raise ApiError(404, "file_missing", "The file is missing from the backup drive.") from None
+        with f:
+            self._send_open_file(f, f.size if isinstance(f, SealedReader) else os.fstat(f.fileno()).st_size)
+
+    def _send_open_file(self, f, size: int):
         start, end = 0, size
         m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range", "").strip())
         if m:
@@ -177,17 +191,16 @@ class Handler(BaseHTTPRequestHandler):
         if partial:
             self.send_header("Content-Range", f"bytes {start}-{end - 1}/{size}")
         self.end_headers()
-        with open(path, "rb") as f:
-            f.seek(start)
-            while True:
-                try:
-                    chunk = f.read(1 << 20 if end == size else min(1 << 20, end - f.tell()))
-                except OSError as e:  # the drive, not the connection
-                    self.close_connection = True
-                    raise DriveError(str(e)) from None
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
+        f.seek(start)
+        while True:
+            try:
+                chunk = f.read(1 << 20 if end == size else min(1 << 20, end - f.tell()))
+            except OSError as e:  # the drive, not the connection
+                self.close_connection = True
+                raise DriveError(str(e)) from None
+            if not chunk:
+                break
+            self.wfile.write(chunk)
 
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
@@ -239,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
     def h_upload_status(self, dev, uid):
         up = self.core.get_upload(dev, uid)
         part = self.core.upload_part_path(up)
-        self._json({"id": uid, "offset": part.stat().st_size if part.exists() else 0, "size": up["size"]})
+        self._json({"id": uid, "offset": self.core.upload_size(up, part), "size": up["size"]})
 
     def h_upload_data(self, dev, uid):
         up = self.core.get_upload(dev, uid)
@@ -303,7 +316,11 @@ class Handler(BaseHTTPRequestHandler):
         if not q.get("path"):
             raise ApiError(400, "bad_request", "path is required")
         small = q.get("small") == "1"
-        file = self.core.restore_file(dev, source, q["path"], small, verify=q.get("verify") == "1")
+        def find():
+            return self.core.restore_file(dev, source, q["path"], small, verify=q.get("verify") == "1")
+        file = find()
+        if not file.exists():  # it was encrypted this moment, and has another name now
+            file = find()
         try:
             self._send_file(file)
         except DriveError:
@@ -366,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
         link = self._link()
         t = link.outgoing(dev, tid)
         try:
-            self._send_file(Path(t["path"]))
+            self._send_file(Path(t["path"]), stored=t.get("stored", False))
         except OSError:  # nobody will report the result any more
             link.interrupted(t)
             raise

@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from . import CATEGORIES
 
 MARKER = ".homebound-location"
+SEALED = ".protolink"  # encrypted files end like this, and no others (see crypt.py)
 GB = 1_000_000_000
 
 
@@ -78,6 +79,8 @@ def device_relative_path(device_folder: str, category: str, phone_path: str, sna
             stem, ext = name, ""
         stamp = time.strftime("%Y-%m-%d %H-%M-%S", time.localtime(snapshot_ts))
         parts[-1] = f"{stem} {stamp}" + (f".{ext}" if ext else "")
+    if parts[-1].endswith(SEALED):
+        parts[-1] += "_"
     folder = CATEGORIES.get(category, ("", "Files"))[1]
     return "/".join([safe_component(device_folder), folder] + [safe_component(p) for p in parts])
 
@@ -257,6 +260,8 @@ class Mirror(threading.Thread):
                 try:
                     src = core.storage.abs_path(r["location_id"], r["rel_path"])
                     dst = mroot / r["rel_path"]
+                    if r["rel_path"].endswith(SEALED):
+                        core.vault.put_on(mirror_id, mroot)
                     if shutil.disk_usage(mroot).free - r["size"] < reserve:
                         self.status.update(last_error="Mirror drive is full", full=True)
                         return
@@ -265,7 +270,8 @@ class Mirror(threading.Thread):
                     tmp = dst.with_name(dst.name + ".homebound-tmp")
                     shutil.copy2(src, tmp)
                     os.replace(tmp, dst)
-                    self._mark(r)
+                    if not self._mark(r):
+                        self._outdated(r, dst)
                 except (OSError, StorageError) as e:
                     self.status["last_error"] = str(e)
                     # skip for now (source drive offline etc.), retry on the next pass
@@ -284,9 +290,16 @@ class Mirror(threading.Thread):
         if not self.status["failed"]:
             self.status["last_error"] = ""
 
-    def _mark(self, r):
-        self.core.db.execute("UPDATE files SET mirrored = 1 WHERE device_id=? AND path=? AND sha256=?",
-                             (r["device_id"], r["path"], r["sha256"]))
+    def _mark(self, r) -> bool:
+        return bool(self.core.db.execute(
+            "UPDATE files SET mirrored = 1 WHERE device_id=? AND path=? AND sha256=? AND rel_path=?",
+            (r["device_id"], r["path"], r["sha256"], r["rel_path"])).rowcount)
+
+    def _outdated(self, r, dst: Path) -> None:
+        """The file was encrypted while it was being copied: don't leave the readable copy on the mirror."""
+        now = self.core.db.one("SELECT rel_path FROM files WHERE device_id=? AND path=?", (r["device_id"], r["path"]))
+        if now and now["rel_path"].endswith(SEALED) != r["rel_path"].endswith(SEALED):
+            dst.unlink(missing_ok=True)
 
     def requeue_failed(self):
         self.core.db.execute("UPDATE files SET mirrored = 0 WHERE mirrored = -1")

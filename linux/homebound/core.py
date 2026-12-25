@@ -20,9 +20,11 @@ from .alerts import Alerts
 from .certgen import ensure_certificate
 from .check import Checker
 from .config import ConfigStore, Paths
+from .crypt import Damaged, Vault, disk_size, is_sealed, written
 from .db import Database, EventLog
 from .link import LinkManager, unique_path
-from .storage import Mirror, Storage, StorageError, device_relative_path, phone_path_parts, safe_component
+from .seal import Sealer
+from .storage import SEALED, Mirror, Storage, StorageError, device_relative_path, phone_path_parts, safe_component
 from .transcode import Transcoder, sha256_file
 from .updates import Updates
 
@@ -75,11 +77,14 @@ class HomeboundCore:
         self.events = EventLog(self.db)
         self.storage = Storage(self.config, self.events)
         self.cert_path, self.key_path, self.fingerprint = ensure_certificate(self.paths.tls_dir)
+        self.sealer = Sealer(self)
+        self.vault = Vault(self)
         self.transcoder = Transcoder(self)
         self.mirror = Mirror(self)
         self.checker = Checker(self)
         self.alerts = Alerts(self)
         self.config.listeners.append(lambda *_: setattr(self.alerts, "due", True))
+        self.config.listeners.append(self._encryption_changed)
         self.updates = Updates(self)
         self.link = LinkManager(self)
         self.server_state = {"running": False, "error": "", "port": None}
@@ -90,6 +95,7 @@ class HomeboundCore:
         self._device_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._hashers: dict[str, tuple] = {}   # upload id -> (sha256 object, bytes hashed)
+        self._tails: dict[str, tuple] = {}     # upload id -> (bytes on the drive, encrypted later: too few for a piece)
         self.active_sessions: dict[str, dict] = {}
         self._other_copy_noted: dict[tuple, float] = {}
         self._browse_noted: dict[tuple, float] = {}
@@ -118,6 +124,7 @@ class HomeboundCore:
         self.mirror.start()
         self.mirror.wake.set()
         self.checker.start()
+        self.sealer.start()
         hk = threading.Thread(target=self._housekeeping, name="homebound-housekeeping", daemon=True)
         hk.start()
         self._threads.append(hk)
@@ -151,6 +158,7 @@ class HomeboundCore:
         self.transcoder.stop()
         self.mirror.stop()
         self.checker.stop()
+        self.sealer.stop()
         self.server_state["running"] = False
 
     def _housekeeping(self) -> None:
@@ -158,6 +166,7 @@ class HomeboundCore:
         while not self._stop.wait(5):
             n += 1
             self.config.maybe_reload()
+            self.vault.reload()
             if n % 12 == 1 or self.alerts.due:
                 try:
                     self.alerts.look()
@@ -171,6 +180,7 @@ class HomeboundCore:
                 for up in self.db.query("SELECT * FROM uploads WHERE updated < ?", (now - 14 * 86400,)):
                     self._drop_upload(up)
                 self.mirror.requeue_failed()
+                self.vault.put_on_drives()
 
     # ================================================================== helpers
     def _lock_for(self, table: dict, key: str) -> threading.Lock:
@@ -178,6 +188,37 @@ class HomeboundCore:
             if key not in table:
                 table[key] = threading.Lock()
             return table[key]
+
+    def _encryption_changed(self) -> None:
+        """Encryption was turned on or off, or a drive was added."""
+        self.vault.reload()
+        if self.sealer.is_alive():
+            self.sealer.wake.set()
+
+    @staticmethod
+    def details(rel: str, mtime: float, size: int, sha: str, saved: float, snapshot: bool) -> dict:
+        """What an encrypted file says about itself, for getting it back without this PC (see crypt.export)."""
+        return {"path": rel, "mtime": mtime, "size": size, "sha256": sha, "saved": saved,
+                **({"snapshot": True} if snapshot else {})}
+
+    def details_of(self, row) -> dict:
+        """The same for a row of the files table."""
+        snapshot = row["category"] in SNAPSHOT_CATEGORIES
+        rel = device_relative_path(self.device_folder(row["device_id"]), row["category"], row["path"],
+                                   row["backed_up_at"] if snapshot else None)
+        return self.details(rel, row["mtime"], row["size"], row["sha256"], row["backed_up_at"], snapshot)
+
+    def free_name(self, root: Path, rel: str, sealed: bool) -> str:
+        """Where to store a file.  If something is there already, it is never overwritten: a number is added."""
+        stem, ext = os.path.splitext(rel)
+        i = 0
+        while True:
+            name = f"{stem}~{i}{ext}" if i else rel
+            if sealed:
+                name = self.vault.sealed_name(name)
+            if not (root / name).exists():
+                return name
+            i += 1
 
     def device_folder(self, device_id: str) -> str:
         row = self.db.one("SELECT folder FROM devices WHERE id=?", (device_id,))
@@ -431,7 +472,8 @@ class HomeboundCore:
     def _has_small_copy(self, job) -> bool:
         try:
             return bool(job["out_rel"]) and \
-                self.storage.abs_path(job["location_id"], job["out_rel"]).stat().st_size == job["out_size"]
+                self.storage.abs_path(job["location_id"], job["out_rel"]).stat().st_size == \
+                disk_size(job["out_rel"], job["out_size"])
         except (OSError, StorageError):
             return False
 
@@ -450,8 +492,10 @@ class HomeboundCore:
         try:
             src = self.storage.abs_path(other["location_id"], other["rel_path"])
             rel = device_relative_path(dev["folder"], category, path)
+            if is_sealed(src):
+                rel = self.vault.sealed_name(rel)
             dst = self.storage.abs_path(other["location_id"], rel)
-            if not src.exists() or src.stat().st_size != other["size"]:
+            if not src.exists() or src.stat().st_size != disk_size(src, other["size"]):
                 return False
             dst.parent.mkdir(parents=True, exist_ok=True)
             if dst.exists():
@@ -514,20 +558,27 @@ class HomeboundCore:
         if existing:
             try:
                 part = self.storage.abs_path(existing["location_id"], existing["rel_part"])
-                return {"id": existing["id"], "offset": part.stat().st_size if part.exists() else 0}
+                return {"id": existing["id"], "offset": self.upload_size(existing, part)}
             except StorageError:
                 self._drop_upload(existing)
+        now = time.time()
+        uid = secrets.token_urlsafe(12)
         try:
+            sealed = self.vault.seal_new()
             loc = self.storage.choose(category, size)
+            rel_part = f"{dev['folder']}/.incoming/{uid}{SEALED if sealed else '.part'}"
+            part = self.storage.abs_path(loc, rel_part)
+            if sealed:
+                self.vault.put_on(loc, self.storage.root(loc))
+            part.parent.mkdir(parents=True, exist_ok=True)
+            if sealed:
+                rel = device_relative_path(dev["folder"], category, path)
+                self.vault.create(part, size, self.details(rel, mtime, size, sha, now, False))
+            else:
+                part.touch()
         except StorageError as e:
             self.events.log(str(e), "error", dev["id"])
             raise ApiError(507, "storage_unavailable", str(e)) from None
-        uid = secrets.token_urlsafe(12)
-        rel_part = f"{dev['folder']}/.incoming/{uid}.part"
-        part = self.storage.abs_path(loc, rel_part)
-        part.parent.mkdir(parents=True, exist_ok=True)
-        part.touch()
-        now = time.time()
         self.db.execute("INSERT INTO uploads(id, device_id, path, category, size, mtime, sha256, location_id, "
                         "rel_part, created, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                         (uid, dev["id"], path, category, size, mtime, sha, loc, rel_part, now, now))
@@ -546,6 +597,16 @@ class HomeboundCore:
         except StorageError as e:
             raise ApiError(507, "storage_unavailable", str(e)) from None
 
+    def upload_size(self, up, part: Path) -> int:
+        """How much of an upload is here.  The end of an encrypted one waits in memory until a whole piece can be
+        written; after a restart the phone sends those last bytes again."""
+        if not part.exists():
+            return 0
+        if not is_sealed(part):
+            return part.stat().st_size
+        whole, (at, tail) = written(part, up["size"]), self._tails.get(up["id"], (0, b""))
+        return whole + len(tail) if at == whole else whole
+
     def upload_lock(self, uid: str) -> threading.Lock:
         return self._lock_for(self._upload_locks, uid)
 
@@ -553,7 +614,7 @@ class HomeboundCore:
         """Append `length` bytes from `stream` at `offset`.  Returns the new size.
         Raises ApiError(409) if offset does not match what we already have."""
         part = self.upload_part_path(up)
-        current = part.stat().st_size if part.exists() else 0
+        current = self.upload_size(up, part)
         if offset != current:
             raise ApiError(409, "offset_mismatch", "resume from the given offset", offset=current)
         if offset + length > up["size"]:
@@ -565,16 +626,22 @@ class HomeboundCore:
             hasher = None  # resumed after a restart: re-hash on completion
         h = hasher[0] if hasher else None
         remaining = length
-        with open(part, "ab") as f:
-            while remaining > 0:
-                chunk = stream.read(min(1 << 20, remaining))
-                if not chunk:
-                    break
-                f.write(chunk)
-                if h is not None:
-                    h.update(chunk)
-                remaining -= len(chunk)
-                self._session_progress(dev["id"], add_bytes=len(chunk))
+        sealed = is_sealed(part)
+        at, tail = self._tails.pop(up["id"], (0, b""))
+        with self.vault.append(part, up["size"], tail if at + len(tail) == offset else b"") if sealed else open(part, "ab") as f:
+            try:
+                while remaining > 0:
+                    chunk = stream.read(min(1 << 20, remaining))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    if h is not None:
+                        h.update(chunk)
+                    remaining -= len(chunk)
+                    self._session_progress(dev["id"], add_bytes=len(chunk))
+            finally:
+                if sealed and f.tail:
+                    self._tails[up["id"]] = (f.whole, f.tail)
         new_size = offset + (length - remaining)
         if h is not None:
             self._hashers[up["id"]] = (h, new_size)
@@ -589,11 +656,14 @@ class HomeboundCore:
         with self.upload_lock(uid):
             up = self.get_upload(dev, uid)
             part = self.upload_part_path(up)
-            size = part.stat().st_size if part.exists() else 0
+            size = self.upload_size(up, part)
             if size != up["size"]:
                 raise ApiError(409, "incomplete", "upload is not complete", offset=size)
             hasher = self._hashers.pop(uid, None)
-            digest = hasher[0].hexdigest() if hasher and hasher[1] == size else sha256_file(part)
+            try:
+                digest = hasher[0].hexdigest() if hasher and hasher[1] == size else sha256_file(part, self.vault.open)
+            except Damaged:
+                digest = ""
             if digest != up["sha256"]:
                 self._drop_upload(up)
                 self.events.log(f"Checksum mismatch for {up['path']} - the phone will send it again",
@@ -622,23 +692,20 @@ class HomeboundCore:
             return {"status": "stored", "duplicate": True, "transcode": False}
 
         rel = device_relative_path(dev["folder"], category, path, snapshot_ts=now if snapshot else None)
-        root = self.storage.root(up["location_id"])
-        final = root / rel
+        root, sealed = self.storage.root(up["location_id"]), is_sealed(part)
+        if sealed:
+            self.vault.set_meta(part, self.details(rel, up["mtime"], up["size"], sha, now, snapshot))
         if old:
             self._archive_old_version(dev, dict(old), snapshot, now)
-        if final.exists():  # an untracked file is in the way: never overwrite it
-            stem, ext = os.path.splitext(rel)
-            i = 1
-            while (root / f"{stem}~{i}{ext}").exists():
-                i += 1
-            rel = f"{stem}~{i}{ext}"
-            final = root / rel
+        rel = self.free_name(root, rel, sealed)
+        final = root / rel
         final.parent.mkdir(parents=True, exist_ok=True)
         os.replace(part, final)
-        try:
-            os.utime(final, (up["mtime"], up["mtime"]))
-        except OSError:
-            pass
+        if not sealed:  # an encrypted file has its date inside
+            try:
+                os.utime(final, (up["mtime"], up["mtime"]))
+            except OSError:
+                pass
         self.db.execute(
             "INSERT OR REPLACE INTO files(device_id, path, category, size, mtime, sha256, location_id, rel_path, "
             "backed_up_at, last_seen, deleted_on_device, mirrored, checked_at) VALUES (?,?,?,?,?,?,?,?,?,?,0,0,?)",
@@ -652,6 +719,8 @@ class HomeboundCore:
             transcode = True
         if self.config.get("mirror_location"):
             self.mirror.wake.set()
+        if sealed != self.vault.on:  # encryption was turned on or off while the file was on its way
+            self.sealer.wake.set()
         return {"status": "stored", "duplicate": False, "transcode": transcode}
 
     def _archive_old_version(self, dev: dict, old: dict, snapshot: bool, now: float) -> None:
@@ -687,6 +756,7 @@ class HomeboundCore:
             pass
         self.db.execute("DELETE FROM uploads WHERE id=?", (up["id"],))
         self._hashers.pop(up["id"], None)
+        self._tails.pop(up["id"], None)
 
     # ============================================================== transcodes
     def transcodes_for(self, dev: dict) -> dict:
@@ -882,7 +952,8 @@ class HomeboundCore:
             part = dest.with_name(dest.name + ".part")
             part.touch()
         try:
-            shutil.copy2(file, part)
+            self.vault.copy(file, part, row["size"], None)
+            os.utime(part, (row["mtime"], row["mtime"]))
             os.replace(part, dest)
         finally:
             part.unlink(missing_ok=True)
@@ -892,7 +963,8 @@ class HomeboundCore:
         """Sends one backed-up file to the connected phone, into the folder where it was."""
         row, file = self._good_copy(device_id, path)
         folder, _, name = path.rpartition("/")
-        return self.link.offer_file(device_id, file, folder, name=name, mtime=row["mtime"], sha256=row["sha256"])
+        return self.link.offer_file(device_id, file, folder, name=name, mtime=row["mtime"], sha256=row["sha256"],
+                                    size=row["size"], stored=True)
 
     def restore_file(self, dev: dict, source_id: str, path: str, small: bool, verify: bool = False) -> Path:
         """Where to read a backed-up file from.  When the drive it was stored on is gone, or the file there is
@@ -909,7 +981,7 @@ class HomeboundCore:
                 if not t:
                     raise ApiError(404, "no_small_copy")
                 p = self.storage.abs_path(t["location_id"], t["out_rel"])
-                if verify and sha256_file(p) != t["out_sha256"]:
+                if verify and sha256_file(p, self.vault.open) != t["out_sha256"]:
                     raise ApiError(404, "file_damaged", "The PC's small copy of this video is damaged.")
                 return p
         except (OSError, StorageError) as e:

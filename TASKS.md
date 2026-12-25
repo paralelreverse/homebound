@@ -23,6 +23,8 @@ don't mark it here. Remove a task in the same pull request that finishes it.
       battery savers, dual SIM, the messages of Samsung phones, music, a text sent without signal.
 - [ ] `link-desktop`: pop-ups, the clipboard and files on a real Wayland desktop.
 
+- [ ] `encryption-real-drives`: turn on encryption for a large backup on real drives (USB, exFAT, a mirror) and open one on another PC.
+
 ## Improvements
 
 - [ ] `link-mount`: show the phone as a drive in the file manager.
@@ -43,6 +45,7 @@ don't mark it here. Remove a task in the same pull request that finishes it.
 - [ ] `browse-admin-page`: look through a backup on the admin page too (TrueNAS has no desktop app; the phone can do it).
 - [ ] `restore-old-version`: get back an older version of a changed file (`.versions`); browsing only shows the newest.
 - [ ] `browse-pc-pictures`: small pictures in the desktop app's backup window, as on the phone.
+- [ ] `encryption-moved-names`: a file that was moved on the phone is stored once, so `homebound decrypt` only knows its earlier name.
 - [ ] `gtk-keep-copies`: the desktop app has no switch for keeping the 1080p copies; only the admin page has.
 
 ## For the user to decide
