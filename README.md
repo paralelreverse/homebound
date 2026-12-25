@@ -159,6 +159,7 @@ from *Messages*, and pictures in messages are only shown on the phone.
     Calendar/calendar 2026-12-10 18-30-05.ics
     Apps/apps.json, Apps/org.example.app/base.apk     ← apps you installed (not system apps)
     .versions/...                                    ← older versions of files that changed
+    .damaged/...                                     ← files the backup check found damaged, after they were replaced
     .transcoded/...                                  ← 1080p copies, for restoring a new phone
 ```
 
@@ -196,7 +197,7 @@ On TrueNAS or Docker, see [truenas/README.md](truenas/README.md).
 
 ```sh
 cd linux
-python3 -m unittest tests/test_e2e.py -v
+python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py -v
 ```
 
 The end-to-end test starts the real HTTPS server and acts like a phone. It covers pairing (one-time
@@ -331,8 +332,13 @@ the published app.
   storage and *is* picked up).
 * Google Play restricts the SMS, call log, all-files and "query all packages" permissions. Install
   this app directly (APK / F-Droid style), not through Play.
-* Only the phone's swap is destructive, and it only happens after the original's checksum is
-  confirmed on the PC. Still, keep your drives healthy, and the mirror option exists for that.
+* Only the phone's swap is destructive, and it only happens after the PC has read the original back from the
+  drive and its checksum was right.
+* Backups are checked: at every backup whether all files are still there, and in the background every file is read
+  once in 30 days and compared with its checksum. The PC repairs a bad file from the mirror drive or another copy,
+  otherwise the phone sends it again. *Storage > Check Now* does it right away; `check_every_days` in
+  `config.json` changes the 30 days (0 = never). A file that is bad on the PC *and* gone from the phone
+  can't be saved, so keep your drives healthy and use the mirror option.
 
 ## Warning
 

@@ -35,6 +35,8 @@ don't mark it here. Remove a task in the same pull request that finishes it.
       text is never cleared.
 - [ ] `app-retry`: an app whose reinstall is cancelled can only be retried by restoring Apps again,
       because its APK is deleted (`AppReinstaller.kt`).
+- [ ] `check-versions`: the backup check doesn't look at old versions (`.versions`) and the 1080p copies.
+- [ ] `check-dismiss`: a file that is lost on the PC and on the phone stays in the warning for good. Add "forget these".
 - [ ] `gtk-keep-copies`: the desktop app has no switch for keeping the 1080p copies; only the admin page has.
 
 ## For the user to decide

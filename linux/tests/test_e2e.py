@@ -442,6 +442,14 @@ class EndToEnd(unittest.TestCase):
         tc = self.core.config.transcode()
         self.assertFalse(tc["keep_small_copies"])
         self.assertEqual(tc["encoder"], "cpu")  # invalid values are ignored
+        self.assertIn("checked in the last 30 days", state["check"]["summary"])
+        self.assertEqual(req("POST", "/api/check", {})[0], 200)
+        for _ in range(100):
+            if any(e["message"].startswith("Backup check finished") for e in self.core.events.recent(20)):
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("“Check now” did nothing")
 
 
 if __name__ == "__main__":

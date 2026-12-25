@@ -63,6 +63,7 @@ import io.github.homebound.net.PairingCode
 import io.github.homebound.trigger.Triggers
 import io.github.homebound.util.Permissions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -236,7 +237,10 @@ private fun StatusCard(settings: Settings, running: WorkInfo?, waiting: Boolean,
     val ctx = LocalContext.current
     SectionCard("Paired with ${settings.serverName}") {
         val last = settings.lastBackup
-        Text("Last backup: " + if (last == 0L) "never" else DateUtils.getRelativeTimeSpanString(last).toString())
+        var now by remember { mutableStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(last) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
+        Text("Last backup: " + if (last == 0L) "never"
+            else DateUtils.getRelativeTimeSpanString(last, maxOf(now, last), DateUtils.MINUTE_IN_MILLIS).toString())
         if (settings.lastResult.isNotEmpty()) {
             Text(settings.lastResult, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

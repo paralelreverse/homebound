@@ -44,8 +44,9 @@ All other calls send `Authorization: Bearer <device_id>.<device_key>`.
 | `GET /api/v1/uploads/<id>` | → `{offset}` (resume after a dropped connection) |
 | `POST /api/v1/uploads/<id>/complete` | PC verifies SHA-256, fsyncs, files it; `422` if corrupted |
 | `POST /api/v1/files/deleted {paths}` | marks files gone from the phone (the PC keeps them) |
+| `GET /api/v1/files/lost?after=<path>` | this phone's files that are missing or damaged on the PC → `{checking, items:[{path, sha256}], next}`. `checking: true`: the quick check that `session/start` begins isn't finished, so ask again. `404` from a PC before 1.3 |
 | `GET /api/v1/transcodes` | → `{pending, items:[{orig_sha256, path, out_sha256, out_size, orig_size}]}` |
-| `GET /api/v1/transcodes/<sha>/download` | the small copy; supports `Range: bytes=N-` |
+| `GET /api/v1/transcodes/<sha>/download` | the small copy; supports `Range: bytes=N-`. The PC first reads the original back from the drive (not again within 10 minutes, for resuming), so the answer can take minutes, and answers `409 original_not_safe` when it can't confirm it: the phone then keeps its own |
 | `POST /api/v1/transcodes/<sha>/replaced` | phone swapped its copy; the PC keeps the small copy for restores (`transcode.keep_small_copies`, default on) or deletes it |
 | `POST /api/v1/transcodes/<sha>/discard` | phone no longer has that video unchanged |
 | `POST /api/v1/session/finish {status, stats}` | records the "last backup" time and stats |
@@ -68,6 +69,15 @@ Categories: `photos videos music files messages calls contacts calendar apps`.
 4. On a phone with restore access, `have` also covers content from the backups it may restore: a
    restored file is hard-linked from the old phone's backup, and a restored 1080p copy is recognised
    as the small copy of the old phone's 4K original (filed with its original, never transcoded again).
+
+### When the PC lost a file
+
+A phone that skips unchanged files would never notice that the PC's copy is gone. So at `session/start` the PC
+looks whether all of that phone's files are on the drives with the right size, and in between it reads every
+file once in 30 days and compares its SHA-256 (`check_every_days` in the configuration, 0 = never). A bad file is
+replaced by another good copy on the drives if there is one (mirror, duplicate). Otherwise `files/check` answers
+`need` for it again, and `files/lost` lists it. The phone forgets that these files were backed up and sends them
+through the normal steps. Files on a drive that isn't connected are not lost.
 
 ## Restore
 

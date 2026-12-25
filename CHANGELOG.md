@@ -5,7 +5,27 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
-Nothing yet.
+**Backups check themselves** (claude)
+- Before, the phone said "Everything is backed up" although a file had been deleted or damaged on the PC, and the PC
+  offered the small copy of a 4K video although its original was gone.
+- At every backup the PC now looks whether all files of that phone are there. In the background it reads every file
+  once in 30 days and compares its SHA-256: slowly, and never while a phone is backing up. New file: `linux/homebound/check.py`.
+- A bad file is repaired from the mirror drive or a duplicate, otherwise the phone sends it again. A damaged file is
+  moved to `.damaged`, never deleted. The mirror drive's copies are checked too, so a new, empty mirror drive is
+  filled again.
+- A phone only gets the small copy of a video after the PC has read the original back from the drive. This also
+  protects phones that still run an older version of the app.
+- *Storage > Backup check* in the desktop app and on the admin page, with a "Check now" button.
+- Phone app: "Last backup: 0 minutes ago" no longer stands still while the app is open. A file whose content didn't match
+  its remembered checksum is read again at the next backup, instead of failing every time. A fully downloaded small copy from
+  an interrupted run no longer blocks the video swap.
+
+**Tested**
+- 16 new server tests (`linux/tests/test_check.py`), also inside the Flatpak; the window test presses "Check Now".
+- Android 16 emulator against the real server: a deleted photo and one with a single flipped bit were sent again and
+  are identical afterwards. A 4K original that went bad just before the swap: the phone kept its own, sent it again at the
+  next backup, and only then took the small copy.
+- **Not tested:** real phones, really failing drives, how long a check takes on terabytes.
 
 ## 1.2.0 (2026-12-23)
 

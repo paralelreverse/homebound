@@ -599,10 +599,19 @@ class StoragePage(Adw.PreferencesPage):
         self.versions_row.connect("notify::active", lambda r, _p: self.core.config.update(
             lambda d: d.__setitem__("keep_versions", r.get_active())))
         safety.add(self.versions_row)
+        self.check_row = action_row("Backup check", "", "security-high-symbolic")
+        self.check_row.set_subtitle_lines(3)
+        self.check_btn = Gtk.Button(label="Check Now", valign=Gtk.Align.CENTER,
+                                    tooltip_text="Read every backed-up file and compare its checksum")
+        self.check_btn.connect("clicked", lambda *_: (self.core.checker.check_now(), self.refresh()))
+        self.check_row.add_suffix(self.check_btn)
+        safety.add(self.check_row)
         self.add(safety)
 
     # -------------------------------------------------------------- refresh
     def refresh(self):
+        self.check_row.set_subtitle(self.core.checker.summary())
+        self.check_btn.set_sensitive(not self.core.checker.status()["forced"])
         statuses = self.core.storage.all_status()
         sig = tuple((s["id"], s["label"], s["path"]) for s in statuses)
 

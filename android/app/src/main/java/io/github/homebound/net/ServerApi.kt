@@ -125,6 +125,10 @@ class ServerApi(
         return (0 until res.length()).associate { res.getJSONObject(it).let { r -> r.getString("path") to r.getString("status") } }
     }
 
+    /** One page of this phone's files that are missing or damaged on the PC: {checking, items:[{path, sha256}], next}. */
+    fun lostFiles(after: String?) = client.newCall(request(url("/files/lost", "after" to after)).get().build())
+        .execute().use { it.json() }
+
     fun reportDeleted(paths: List<String>) = post("/files/deleted", JSONObject().put("paths", JSONArray(paths)))
 
     /** Returns (upload id, offset the PC already has). */
