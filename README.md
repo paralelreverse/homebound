@@ -330,6 +330,14 @@ are kept.
 | SMS/MMS and call log | the XML files use the layout of the "SMS Backup & Restore" app, which can restore them |
 | Apps | install the APKs from `Apps/`; `apps.json` lists everything that was installed |
 
+## New versions
+
+Once a day the PC asks GitHub whether a newer version is out, and tells you once: with a pop-up and a banner in the
+desktop app, on the admin page, and on the phone after its next backup. You get a link to the download page; nothing is
+downloaded or installed by itself. This is the only time Proto-link uses the internet. The request contains nothing about you, your
+phones or your files, but like every website, GitHub sees your internet address. To turn it off, switch off
+**Phones › Tell me about new versions** (admin page: **Storage › Safety**), or set `"check_updates": false` in `config.json`.
+
 ## Publishing a release
 
 1. Set the new version everywhere (`python tools/check_version.py` lists files that disagree), raise

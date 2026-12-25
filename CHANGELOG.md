@@ -5,6 +5,11 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
 
 ## Unreleased
 
+**New versions** (claude)
+- The PC asks GitHub once a day whether a newer version is out and tells the user once: pop-up and banner in the desktop app,
+  the admin page, `homebound status`, and the phone (told by the PC at a backup; the phone doesn't ask GitHub itself).
+- Only a link: nothing is downloaded or installed by itself. A switch turns the check off.
+
 **Look through a backup and get back single files** (claude)
 - Phone: "Choose single files…" when restoring: folders, search, small pictures, and a filter for what was deleted from the phone.
 - Desktop app: a folder button next to each phone opens its backup. Save a copy in Downloads or put a file back on the phone.
