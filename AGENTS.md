@@ -1,4 +1,4 @@
-# Rules for AI agents working on Homebound
+# Rules for AI agents working on Proto-link
 
 Several agents may work on this repository at the same time: **Claude Code** (`claude`) and
 **Google Antigravity** (`antigravity`). Antigravity reads this file directly; Claude reads it through
@@ -65,10 +65,10 @@ Files that git ignores aren't copied. For Android builds, copy `android/local.pr
 
 | Part | Where | Check |
 |---|---|---|
-| Server, CLI, admin page | `linux/homebound/` | `cd linux && python -m unittest tests/test_e2e.py` (needs `ffmpeg`, otherwise the video test is skipped) |
+| Server, CLI, admin page | `linux/homebound/` | `cd linux && python -m unittest tests/test_e2e.py tests/test_link.py` (needs `ffmpeg`, otherwise the video test is skipped) |
 | Desktop app | `linux/homebound/gui/` | needs Linux with GTK 4 and libadwaita |
 | Android app | `android/` | `cd android && ./gradlew assembleDebug` (JDK 17 or newer, Android SDK) |
-| TrueNAS / Docker | `truenas/` | `docker build -t homebound:1.1.0 -f truenas/Dockerfile .` |
+| TrueNAS / Docker | `truenas/` | `docker build -t homebound:1.2.0 -f truenas/Dockerfile .` |
 
 * The phone and the server share one protocol. If you change it, change **both sides** and
   `docs/PROTOCOL.md` in the same branch.

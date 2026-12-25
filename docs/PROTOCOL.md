@@ -1,4 +1,4 @@
-# Homebound protocol (v1)
+# Proto-link protocol (v1)
 
 All traffic is HTTPS (TLS 1.2+, TLS 1.3 when the phone supports it) on TCP port **47800**.
 The PC uses a self-signed RSA-2048 certificate generated on first start. The phone never
@@ -87,6 +87,61 @@ video it already has is that copy.
 
 The phone checks every file against `sha256` before moving it into place, and adds it to its local
 index, so the next backup only sends `files/check`.
+
+## Phone link
+
+While the phone is at home it stays connected, so the desktop app can show and use it live. The phone
+always calls the PC; nothing listens on the phone. `GET /api/v1/hello` answers `"link": true` only while the
+desktop app runs (a server without a screen has no use for it); otherwise the calls below answer `503 link_off`.
+
+| Call | Purpose |
+|---|---|
+| `GET /api/v1/link/stream` | stays open: the PC sends one JSON message per line. At least a `ping` every 40 seconds. A new stream replaces the phone's older one |
+| `POST /api/v1/link/events {events:[...]}` | news and answers from the phone (≤ 500 per call) |
+| `POST /api/v1/link/transfers {name, size}` | the phone wants to send a file → `{id}` |
+| `PUT /api/v1/link/transfers/<id>` | the file's bytes. The PC stores it in Downloads under a free name, only when it is complete |
+| `GET /api/v1/link/transfers/<id>` | a file the PC offered with `file` |
+| `POST /api/v1/link/transfers/<id>/result {error?}` | the phone stored that file, or why not |
+
+Messages from the PC have a `type`, and an `id` when an answer is expected. The phone answers with the event
+`{type: "reply", to: <id>, ...}`, or with `error`: a sentence for the user.
+
+| PC → phone | Fields | Answer |
+|---|---|---|
+| `sms.threads` | | `threads: [{id, number, name, date, text, sent, unread}]` |
+| `sms.messages` | `thread`, `before?` (date) | `messages: [{date, text, sent, failed}]` oldest first, `more` |
+| `sms.send` | `number`, `text` | |
+| `contacts` | | `contacts: [{name, number}]` |
+| `files.list` | `path` (empty: the storages) | `entries: [{name, path, dir, size, time}]` |
+| `files.get` | `path`, `transfer` | after the upload |
+| `file` | `transfer`, `name`, `size`, `folder` (empty: Download) | |
+| `notification.reply` / `.action` / `.dismiss` | `key`, `text` / `index` | |
+| `media` | `player`, `command`: play, pause, next, previous | |
+| `clipboard` | `text` | |
+| `call.silence`, `ring {on}` | | |
+
+| Phone → PC | Fields |
+|---|---|
+| `info` | `features: {notifications, messages, calls, files, media, devices, clipboard, ring}`: `true`, `"off"` or `"permission"` (still missing) |
+| `battery` | `level`, `charging` |
+| `devices` | `items: [{name, kind, battery}]`: what is connected to the phone by Bluetooth. `kind`: headphones, headset, speaker, watch, glasses, keyboard, mouse, gamepad, computer or empty; `battery` in percent, if known |
+| `notifications` | `items`: all current ones, after connecting |
+| `notification`, `notification.removed` | `key, package, app, title, text, time, silent, dismissable, reply, actions` / `key` |
+| `icon` | `package`, `png` (base64), once per connection |
+| `call` | `state`: ringing, talking, idle; `number`, `name`, `missed` |
+| `media` | `players: [{id, app, title, artist, playing}]` |
+| `sms.changed` | |
+| `clipboard`, `share` | `text` |
+
+Dates are milliseconds. Each feature can be switched off on the phone, which then refuses it. The PC keeps
+messages and notifications only in memory. The phone deletes nothing on request of the PC.
+
+### For the desktop
+
+The desktop app answers on the session bus: `io.github.homebound.Homebound`, object `/io/github/homebound/Devices`,
+interface `io.github.homebound.Devices`. `List()` returns JSON: `[{id, name, battery, devices: [{name, kind, battery}]}]`,
+one entry for each connected phone. The signal `Changed` says that it is worth asking again. ProtOS shows this in its
+corner panel.
 
 ## Admin page (optional, TCP 47802)
 
