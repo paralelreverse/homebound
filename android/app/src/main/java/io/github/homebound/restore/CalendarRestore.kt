@@ -29,8 +29,15 @@ object CalendarRestore {
         .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
         .build()
 
-    private fun unescape(s: String) = s.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",")
-        .replace("\\;", ";").replace("\\\\", "\\")
+    private fun unescape(s: String) = Regex("""\\(.)""").replace(s) { m ->
+        if (m.groupValues[1].equals("n", ignoreCase = true)) "\n" else m.groupValues[1]
+    }
+
+    /** Name of the calendar on this phone. A backup of a phone that was restored before already has such calendars. */
+    private fun displayName(e: Map<String, String>): String {
+        val name = e["CATEGORIES"]?.let(::unescape)?.takeIf { it.isNotBlank() } ?: "Calendar"
+        return name.removeSuffix(" (restored)") + " (restored)"
+    }
 
     /** RFC 5545 lines: unfold continuation lines that start with a space. */
     private fun lines(file: File): List<String> {
@@ -52,12 +59,12 @@ object CalendarRestore {
 
     fun restore(ctx: Context, file: File): String {
         val cr = ctx.contentResolver
-        val events = ArrayList<Map<String, String>>()
+        val all = ArrayList<Map<String, String>>()
         var cur: MutableMap<String, String>? = null
         for (line in lines(file)) {
             when {
                 line == "BEGIN:VEVENT" -> cur = HashMap()
-                line == "END:VEVENT" -> { cur?.let { events += it }; cur = null }
+                line == "END:VEVENT" -> { cur?.let { all += it }; cur = null }
                 cur != null -> {
                     val colon = line.indexOf(':')
                     if (colon <= 0) continue
@@ -68,13 +75,15 @@ object CalendarRestore {
                 }
             }
         }
+        val events = all.distinctBy { e ->
+            listOf(displayName(e)) + listOf("SUMMARY", "DTSTART", "DTEND", "RRULE", "DESCRIPTION", "LOCATION").map { e[it] }
+        }
         if (events.isEmpty()) return "No calendar events in the backup"
 
         // one local calendar per original calendar name; replace any earlier restore
-        val names = events.map { it["CATEGORIES"]?.let(::unescape)?.takeIf { n -> n.isNotBlank() } ?: "Calendar" }.toSet()
+        val names = events.map(::displayName).toSet()
         val ids = HashMap<String, Long>()
-        for (n in names) {
-            val display = "$n (restored)"
+        for (display in names) {
             cr.delete(asSyncAdapter(Calendars.CONTENT_URI),
                 "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.ACCOUNT_TYPE}=? AND ${Calendars.CALENDAR_DISPLAY_NAME}=?",
                 arrayOf(ACCOUNT, CalendarContract.ACCOUNT_TYPE_LOCAL, display))
@@ -91,14 +100,13 @@ object CalendarRestore {
                 put(Calendars.CALENDAR_TIME_ZONE, TimeZone.getDefault().id)
             }
             val uri = cr.insert(asSyncAdapter(Calendars.CONTENT_URI), v) ?: continue
-            ids[n] = uri.lastPathSegment!!.toLong()
+            ids[display] = uri.lastPathSegment!!.toLong()
         }
 
         var added = 0
         val batch = ArrayList<ContentValues>()
         for (e in events) {
-            val calName = e["CATEGORIES"]?.let(::unescape)?.takeIf { it.isNotBlank() } ?: "Calendar"
-            val calId = ids[calName] ?: continue
+            val calId = ids[displayName(e)] ?: continue
             val allDay = e.containsKey("DTSTART;DATE")
             val start = e["DTSTART"]?.let { parseTime(it, allDay) } ?: continue
             val end = e["DTEND"]?.let { parseTime(it, allDay) }
@@ -114,6 +122,7 @@ object CalendarRestore {
                 if (rrule != null) {
                     // Android wants a duration rather than an end for repeating events
                     put(Events.RRULE, rrule)
+                    e["EXDATE"]?.takeIf { it.isNotBlank() }?.let { put(Events.EXDATE, it) }
                     val dur = e["DURATION"] ?: if (end != null && end > start) {
                         if (allDay) "P${(end - start) / 86_400_000}D" else "P${(end - start) / 1000}S"
                     } else if (allDay) "P1D" else "PT1H"

@@ -1,7 +1,7 @@
-# Homebound backup server for TrueNAS SCALE / any Docker host.
+# Proto-link backup server for TrueNAS SCALE / any Docker host.
 #
 # Build from the repository root:
-#   docker build -t homebound:1.1.0 -f truenas/Dockerfile .
+#   docker build -t homebound:1.3.1 -f truenas/Dockerfile .
 #
 # Debian trixie: ffmpeg 7.1 (needed for -display_rotation) with VA-API (Intel/AMD) and NVENC (NVIDIA).
 FROM debian:trixie-slim

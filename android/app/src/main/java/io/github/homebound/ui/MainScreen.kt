@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.work.WorkInfo
@@ -52,20 +53,26 @@ import androidx.work.WorkManager
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import io.github.homebound.MainActivity
+import io.github.homebound.backup.NewVersion
+import io.github.homebound.backup.Warnings
 import io.github.homebound.backup.formatBytes
 import io.github.homebound.data.ActivityLog
 import io.github.homebound.data.Category
 import io.github.homebound.data.LocalIndex
 import io.github.homebound.data.Settings
+import io.github.homebound.link.Link
 import io.github.homebound.net.Pairing
 import io.github.homebound.net.PairingCode
+import io.github.homebound.net.ServerApi
+import io.github.homebound.restore.RestoreWorker
 import io.github.homebound.trigger.Triggers
 import io.github.homebound.util.Permissions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private fun Context.tryStart(vararg intents: Intent) {
+internal fun Context.tryStart(vararg intents: Intent) {
     for (i in intents) if (runCatching { startActivity(i) }.isSuccess) return
 }
 
@@ -89,7 +96,7 @@ fun MainScreen(activity: MainActivity) {
     fun pair(text: String) {
         val code = PairingCode.parse(text)
         if (code == null) {
-            pairError = "That is not a Homebound pairing code."
+            pairError = "That is not a Proto-link pairing code."
             return
         }
         pairBusy = true
@@ -100,6 +107,7 @@ fun MainScreen(activity: MainActivity) {
             if (err == null) {
                 paired = true
                 Triggers.setup(ctx)
+                Link.check(ctx)
                 if (Permissions.hasStorage(ctx)) Triggers.backupNow(ctx, manual = true)
             } else {
                 pairError = err
@@ -115,7 +123,9 @@ fun MainScreen(activity: MainActivity) {
         }
     }
 
-    Scaffold { padding ->
+    var browsing by remember { mutableStateOf<Pair<Source, ServerApi>?>(null) }
+    // A screen reader must not read what is behind the backup's files.
+    Scaffold(if (browsing != null) Modifier.clearAndSetSemantics { } else Modifier) { padding ->
         LazyColumn(
             contentPadding = PaddingValues(
                 start = 16.dp, end = 16.dp,
@@ -124,8 +134,8 @@ fun MainScreen(activity: MainActivity) {
         ) {
             item {
                 Column {
-                    Text("Homebound", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("Backs up your phone to your PC whenever you come home.",
+                    Text("Proto-link", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("The app that unites all of your devices.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Alpha version: you use it at your own risk",
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
@@ -134,9 +144,11 @@ fun MainScreen(activity: MainActivity) {
             if (!paired) {
                 item { PairCard(pairBusy, pairError, ::pair) }
             } else {
+                item { NewVersionCard(tick + refresh + if (running == null) 0 else 1) }
                 item { StatusCard(settings, running, waiting, tick + refresh) }
+                item { LinkCard(settings, tick + refresh) { refresh++ } }
                 item { PermissionsCard(settings, tick + refresh) { refresh++ } }
-                item { RestoreCard(settings.serverName, tick + refresh) }
+                item { RestoreCard(settings.serverName, tick + refresh) { source, api -> browsing = source to api } }
                 item { CategoriesCard(settings) }
                 item { VideosCard(settings) }
                 item { OptionsCard(settings) }
@@ -144,18 +156,28 @@ fun MainScreen(activity: MainActivity) {
                 item {
                     UnpairButton {
                         settings.unpair()
+                        Link.setup(ctx)
                         LocalIndex.get(ctx).clear()
                         Triggers.cancelAutomatic(ctx)
+                        Warnings.setup(ctx)
+                        Warnings.check(ctx)
                         paired = false
                     }
                 }
             }
         }
     }
+    browsing?.let { (source, api) ->
+        BackupBrowser(settings.serverName, source, api, onDismiss = { browsing = null }) { req, files ->
+            browsing = null
+            RestoreWorker.startFiles(ctx, req, files)
+            refresh++
+        }
+    }
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
+internal fun SectionCard(title: String, content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
@@ -165,7 +187,7 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String?, initial: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, subtitle: String?, initial: Boolean, onChange: (Boolean) -> Unit) {
     var checked by remember { mutableStateOf(initial) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -187,7 +209,7 @@ private fun PairCard(busy: Boolean, error: String?, onCode: (String) -> Unit) {
     }
     var showPaste by remember { mutableStateOf(false) }
     SectionCard("Pair with your PC") {
-        Text("1. Install Homebound on your Linux PC and open it.\n" +
+        Text("1. Install Proto-link on your Linux PC and open it.\n" +
             "2. Click “Pair Phone” on the PC.\n" +
             "3. Connect this phone to the same Wi-Fi and scan the QR code.\n\n" +
             "New phone? After pairing you can restore your old phone's backup.")
@@ -201,7 +223,7 @@ private fun PairCard(busy: Boolean, error: String?, onCode: (String) -> Unit) {
                 Button(onClick = {
                     scanner.launch(ScanOptions()
                         .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt("Scan the QR code shown by Homebound on your PC")
+                        .setPrompt("Scan the QR code shown by Proto-link on your PC")
                         .setBeepEnabled(false)
                         .setOrientationLocked(false))
                 }) { Text("Scan QR code") }
@@ -228,14 +250,35 @@ private fun PairCard(busy: Boolean, error: String?, onCode: (String) -> Unit) {
 // ---------------------------------------------------------------------- status
 
 @Composable
-private fun StatusCard(settings: Settings, running: WorkInfo?, waiting: Boolean, @Suppress("UNUSED_PARAMETER") tick: Int) {
+private fun NewVersionCard(key: Int) {
+    val ctx = LocalContext.current
+    val version = remember(key) { NewVersion.available(ctx) } ?: return
+    SectionCard("Proto-link $version is out") {
+        Text("This phone has ${NewVersion.installed(ctx)}. Download the new APK and install it over this version: the pairing and " +
+            "your settings stay. Update Proto-link on the PC as well.", style = MaterialTheme.typography.bodySmall)
+        Button(onClick = { ctx.tryStart(NewVersion.page(version)) }) { Text("Open the download page") }
+    }
+}
+
+@Composable
+private fun StatusCard(settings: Settings, running: WorkInfo?, waiting: Boolean, tick: Int) {
     val ctx = LocalContext.current
     SectionCard("Paired with ${settings.serverName}") {
         val last = settings.lastBackup
-        Text("Last backup: " + if (last == 0L) "never" else DateUtils.getRelativeTimeSpanString(last).toString())
+        var now by remember { mutableStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(last) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
+        Text("Last backup: " + if (last == 0L) "never"
+            else DateUtils.getRelativeTimeSpanString(last, maxOf(now, last), DateUtils.MINUTE_IN_MILLIS).toString())
         if (settings.lastResult.isNotEmpty()) {
             Text(settings.lastResult, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val warnings = remember(tick, now, running == null) { Warnings.current(ctx) }
+        for (w in warnings) {
+            Column {
+                Text(w.title, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
+                Text(w.text, style = MaterialTheme.typography.bodySmall)
+            }
         }
         if (running != null) {
             val p = running.progress
@@ -284,7 +327,7 @@ private fun PermissionsCard(settings: Settings, @Suppress("UNUSED_PARAMETER") ti
             runtime(Manifest.permission.READ_CONTACTS)) { request.launch(arrayOf(Manifest.permission.READ_CONTACTS)) })
         if (settings.isEnabled(Category.CALENDAR)) add(Perm("Calendar", "Back up your calendar events",
             runtime(Manifest.permission.READ_CALENDAR)) { request.launch(arrayOf(Manifest.permission.READ_CALENDAR)) })
-        if (Build.VERSION.SDK_INT >= 33) add(Perm("Notifications", "Show backup progress",
+        if (Build.VERSION.SDK_INT >= 33) add(Perm("Notifications", "Show progress, and warn you when backups stop",
             runtime(Manifest.permission.POST_NOTIFICATIONS)) { request.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) })
         add(Perm("Unrestricted battery", "Lets backups start by themselves when you get home",
             Permissions.ignoresBatteryOptimizations(ctx)) {
@@ -346,6 +389,12 @@ private fun OptionsCard(settings: Settings) {
             settings.autoBackup = it
             if (it) Triggers.setup(ctx) else Triggers.cancelAutomatic(ctx)
         }
+        SwitchRow("Warn me when backups stop",
+            (if (settings.warnAfterDays > 0) "After ${settings.warnAfterDays} days without one (set on the PC), or when "
+            else "When ") + "the PC's backup drives have a problem", settings.warnings) {
+            settings.warnings = it
+            Warnings.check(ctx)
+        }
         SwitchRow("Only while charging", null, settings.onlyWhileCharging) {
             settings.onlyWhileCharging = it
             Triggers.setup(ctx)
@@ -376,7 +425,7 @@ private fun UnpairButton(onConfirm: () -> Unit) {
     if (ask) AlertDialog(
         onDismissRequest = { ask = false },
         title = { Text("Unpair?") },
-        text = { Text("Backups stop until you pair again. Everything already backed up stays on the PC.") },
+        text = { Text("Backups stop until you pair again. Everything already backed up stays on the PC, and continues from there when you pair again.") },
         confirmButton = { TextButton(onClick = { ask = false; onConfirm() }) { Text("Unpair") } },
         dismissButton = { TextButton(onClick = { ask = false }) { Text("Cancel") } },
     )

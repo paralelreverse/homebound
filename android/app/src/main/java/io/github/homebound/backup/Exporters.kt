@@ -285,17 +285,27 @@ object Exporters {
     }
 
     private fun calendar(ctx: Context, out: File) {
-        val now = icsUtc.format(Date())
+        // Dates that were deleted or changed in a repeating event are events of their own, which point to it.
+        val changed = HashMap<Long, MutableList<Long>>()
+        ctx.contentResolver.query(CalendarContract.Events.CONTENT_URI,
+            arrayOf(CalendarContract.Events.ORIGINAL_ID, CalendarContract.Events.ORIGINAL_INSTANCE_TIME),
+            CalendarContract.Events.DELETED + "=0 AND " + CalendarContract.Events.ORIGINAL_ID + " IS NOT NULL",
+            null, CalendarContract.Events.ORIGINAL_INSTANCE_TIME + " ASC")?.use { c ->
+            while (c.moveToNext()) if (!c.isNull(1)) changed.getOrPut(c.getLong(0)) { ArrayList() } += c.getLong(1)
+        }
         out.bufferedWriter().use { w ->
             w.icsLine("BEGIN:VCALENDAR"); w.icsLine("VERSION:2.0"); w.icsLine("PRODID:-//Homebound//Android backup//EN")
             ctx.contentResolver.query(CalendarContract.Events.CONTENT_URI, null,
-                CalendarContract.Events.DELETED + "=0", null, CalendarContract.Events.DTSTART + " ASC")?.use { c ->
+                CalendarContract.Events.DELETED + "=0", null, CalendarContract.Events.DTSTART + " ASC, _id ASC")?.use { c ->
                 while (c.moveToNext()) {
+                    if (c.long(CalendarContract.Events.ORIGINAL_ID) != null &&
+                        c.long(CalendarContract.Events.STATUS) == CalendarContract.Events.STATUS_CANCELED.toLong()) continue
                     val start = c.long(CalendarContract.Events.DTSTART) ?: continue
                     val allDay = (c.long(CalendarContract.Events.ALL_DAY) ?: 0) == 1L
                     w.icsLine("BEGIN:VEVENT")
                     w.icsLine("UID:${c.long("_id")}-${c.long(CalendarContract.Events.CALENDAR_ID)}@homebound")
-                    w.icsLine("DTSTAMP:$now")
+                    // Not the time of this backup: an unchanged calendar must give the same file, or the PC keeps a new copy each time.
+                    w.icsLine("DTSTAMP:${icsUtc.format(Date(start))}")
                     if (allDay) w.icsLine("DTSTART;VALUE=DATE:${icsDate.format(Date(start))}")
                     else w.icsLine("DTSTART:${icsUtc.format(Date(start))}")
                     val end = c.long(CalendarContract.Events.DTEND)
@@ -309,6 +319,11 @@ object Exporters {
                     c.str(CalendarContract.Events.DESCRIPTION)?.takeIf { it.isNotBlank() }?.let { w.icsLine("DESCRIPTION:${icsText(it)}") }
                     c.str(CalendarContract.Events.EVENT_LOCATION)?.takeIf { it.isNotBlank() }?.let { w.icsLine("LOCATION:${icsText(it)}") }
                     c.str(CalendarContract.Events.RRULE)?.takeIf { it.isNotBlank() }?.let { w.icsLine("RRULE:$it") }
+                    val except = changed[c.long("_id")].orEmpty().map { (if (allDay) icsDate else icsUtc).format(Date(it)) } +
+                        c.str(CalendarContract.Events.EXDATE).orEmpty().split(',').map { it.trim() }
+                            .filter { it.matches(if (allDay) Regex("\\d{8}") else Regex("\\d{8}T\\d{6}Z")) }
+                    if (except.isNotEmpty())
+                        w.icsLine((if (allDay) "EXDATE;VALUE=DATE:" else "EXDATE:") + except.distinct().joinToString(","))
                     c.str(CalendarContract.Events.CALENDAR_DISPLAY_NAME)?.let { w.icsLine("CATEGORIES:${icsText(it)}") }
                     w.icsLine("END:VEVENT")
                 }

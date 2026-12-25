@@ -1,16 +1,20 @@
-"""Homebound - back up your Android phone to your Linux PC when you come home."""
+"""Proto-link - back up your Android phone to your Linux PC when you come home."""
 
 APP_ID = "io.github.homebound.Homebound"
-APP_NAME = "Homebound"
-VERSION = "1.1.0"
+APP_NAME = "Proto-link"
+VERSION = "1.3.1"
 PROTOCOL_VERSION = 1
 
+# Where new versions are published (see updates.py). Keep in step with the phone app's NewVersion.kt.
+RELEASES_PAGE = "https://github.com/paralelreverse/homebound/releases"
+RELEASES_API = "https://api.github.com/repos/paralelreverse/homebound/releases?per_page=10"
+
 # Shown before first use and accepted by the user. Keep in step with the phone app's AlphaNotice.kt.
-ALPHA_TITLE = "Homebound is in its alpha stage"
+ALPHA_TITLE = "Proto-link is in its alpha stage"
 ALPHA_TEXT = (
     "This is an early test version. It may have bugs that lose, damage or overwrite your files, "
     "messages or other data. Keep a separate backup of anything you can't afford to lose.",
-    "You test and use Homebound entirely at your own risk. Any liability for what happens while you "
+    "You test and use Proto-link entirely at your own risk. Any liability for what happens while you "
     "use it, including lost data, is strictly yours. The developers are not responsible.",
 )
 ALPHA_SHORT = "Alpha version: you use it at your own risk"

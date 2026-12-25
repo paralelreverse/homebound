@@ -2,4 +2,6 @@
 <paths>
     <!-- contacts.vcf waiting to be imported during a restore -->
     <files-path name="restore" path="restore/" />
+    <!-- picture messages from the PC, until Android has sent them -->
+    <files-path name="outgoing" path="outgoing/" />
 </paths>

@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.homebound"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.3.1"
     }
 
     // Releases are signed with the project's own key, which only GitHub Actions and the owner have.

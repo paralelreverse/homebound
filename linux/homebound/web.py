@@ -199,6 +199,10 @@ class AdminHandler(BaseHTTPRequestHandler):
             "category_locations": cfg["category_locations"],
             "mirror_location": cfg["mirror_location"],
             "mirror": core.mirror.status,
+            "check": {**core.checker.status(), "summary": core.checker.summary()},
+            "alerts": core.alerts.current(),
+            "updates": core.updates.status(),
+            "warn_after_days": cfg["warn_after_days"],
             "min_free_gb": cfg["min_free_gb"],
             "keep_versions": cfg["keep_versions"],
             "transcode": cfg["transcode"],
@@ -271,6 +275,11 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.core.mirror.wake.set()
         self._json({"ok": True})
 
+    def post_check(self):
+        self._body()
+        self.core.checker.check_now()
+        self._json({"ok": True})
+
     def post_settings(self):
         b = self._body()
         tc_in = b.get("transcode") or {}
@@ -280,6 +289,10 @@ class AdminHandler(BaseHTTPRequestHandler):
                 d["server_name"] = str(b["server_name"]).strip()[:60]
             if "min_free_gb" in b:
                 d["min_free_gb"] = max(0.0, float(b["min_free_gb"]))
+            if "warn_after_days" in b:
+                d["warn_after_days"] = max(0, min(365, int(b["warn_after_days"])))
+            if "check_updates" in b:
+                d["check_updates"] = bool(b["check_updates"])
             if "keep_versions" in b:
                 d["keep_versions"] = bool(b["keep_versions"])
             tc = d["transcode"]
@@ -340,7 +353,7 @@ def start_admin_server(core, port: int) -> AdminServer:
 # --------------------------------------------------------------------- page
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Homebound</title>
+<title>Proto-link</title>
 <style>
 :root{--bg:#f6f5f4;--card:#fff;--fg:#1e1e1e;--dim:#6b6b6b;--line:#e3e1de;--acc:#3a6ea5;--ok:#2e7d32;--bad:#c62828;--warn:#a36200}
 @media (prefers-color-scheme:dark){:root{--bg:#1d1d1f;--card:#2a2a2d;--fg:#eee;--dim:#a0a0a6;--line:#3a3a3e;--acc:#78aee6;--ok:#7bc47f;--bad:#ef7a7a;--warn:#e6b35c}}
@@ -355,7 +368,7 @@ section{display:none}section.on{display:block}
 .card h2{font-size:15px;margin:0 0 4px}.card p.d{color:var(--dim);margin:0 0 12px;font-size:13px}
 .row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
 .row .t{flex:1;min-width:0}.row .t b{display:block}.row .t span{color:var(--dim);font-size:13px;white-space:pre-line;overflow-wrap:anywhere}
-button.b{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+a.b{display:inline-block;text-decoration:none;white-space:nowrap}a.b,button.b{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
 button.g{background:none;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
 button.x{background:none;border:1px solid var(--line);color:var(--bad);border-radius:8px;padding:6px 10px;cursor:pointer}
 input[type=text],input[type=number],select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit}
@@ -372,11 +385,13 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
 </style></head><body>
 <div id="alpha" role="dialog" aria-modal="true" aria-labelledby="alphaT" hidden><div class="card"><h2 id="alphaT"></h2><div id="alphaB"></div><button class="b" id="alphaOk">I understand and accept</button></div></div>
 <div id="alphaBar"></div>
-<header><div><h1>Homebound</h1><div class="sub" id="srv"></div></div>
+<header><div><h1>Proto-link</h1><div class="sub" id="srv"></div></div>
 <nav><button data-p="phones" class="on">Phones</button><button data-p="storage">Storage</button><button data-p="videos">Videos</button><button data-p="activity">Activity</button></nav></header>
 <main>
+<div class="card" id="alerts" hidden></div>
+<div class="card" id="newV" hidden><div class="row"><div class="t"><b id="newVT"></b><span>The page says what is new and how to install it. Your backups and settings stay.</span></div><a class="b" id="newVA" target="_blank" rel="noopener noreferrer">Open the page</a></div></div>
 <section id="phones" class="on">
- <div class="card"><h2>Pair a phone</h2><p class="d">Install Homebound on the phone, join the same Wi-Fi as this server, then scan the code.</p>
+ <div class="card"><h2>Pair a phone</h2><p class="d">Install Proto-link on the phone, join the same Wi-Fi as this server, then scan the code.</p>
   <label class="sw"><input type="checkbox" id="pairRestore"> This is a new phone that should restore another phone's backup</label>
   <div style="margin-top:10px"><button class="b" id="pairBtn">Show pairing code</button></div><div id="qr"></div></div>
  <div class="card"><h2>Paired phones</h2><div id="devs"></div></div>
@@ -388,7 +403,10 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
  <div class="card"><h2>Where each kind of data goes</h2><p class="d">"Automatic" uses the first location with room. If a location is offline or full, the next one is used.</p><div id="cats"></div></div>
  <div class="card"><h2>Safety</h2><div class="row"><div class="t"><b>Mirror</b><span>Keep a second copy of everything on another location</span></div><select id="mirror"></select></div>
   <div class="row"><div class="t"><b>Keep free on each drive (GB)</b></div><input type="number" id="minfree" min="0" style="width:90px"></div>
-  <div class="row"><div class="t"><b>Keep older versions</b><span>When a file changes on the phone, keep the previous version</span></div><input type="checkbox" id="keepv"></div></div>
+  <div class="row"><div class="t"><b>Warn after days without a backup</b><span>Also when the mirror drive isn't connected that long. 0 = never</span></div><input type="number" id="warnDays" min="0" max="365" style="width:90px"></div>
+  <div class="row"><div class="t"><b>Keep older versions</b><span>When a file changes on the phone, keep the previous version</span></div><input type="checkbox" id="keepv"></div>
+  <div class="row"><div class="t"><b>Tell me about new versions</b><span>Asks GitHub once a day. Nothing about you is sent.</span></div><input type="checkbox" id="upd"></div>
+  <div class="row"><div class="t"><b>Backup check</b><span id="check"></span></div><button class="g" id="checkNow">Check now</button></div></div>
 </section>
 <section id="videos">
  <div class="card"><h2>Phone-sized video copies</h2><p class="d">Large videos are kept here in full quality, and the phone gets a smaller copy back.</p>
@@ -414,6 +432,8 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.query
 function opts(sel,list,cur,labels){sel.innerHTML=list.map((v,i)=>`<option value="${esc(v)}"${v==cur?" selected":""}>${esc(labels?labels[i]:v)}</option>`).join("")}
 function render(){const s=S;$("#alpha").hidden=s.alpha.accepted;$("#alphaT").textContent=s.alpha.title;$("#alphaBar").textContent=s.alpha.short;
  if(!$("#alphaB").children.length)$("#alphaB").innerHTML=s.alpha.text.map(t=>`<p>${esc(t)}</p>`).join("");
+ $("#alerts").hidden=!s.alerts.length;$("#alerts").innerHTML=`<h2>Needs attention</h2>`+s.alerts.map(a=>`<div class="row"><div class="t"><b class="${a.level=="error"?"bad":"warn"}">${esc(a.title)}</b><span>${esc(a.text)}</span></div></div>`).join("");
+ $("#newV").hidden=!s.updates.version;$("#newVT").textContent=`${s.app.name} ${s.updates.version} is out`;$("#newVA").href=s.updates.page;$("#upd").checked=s.updates.enabled;
  $("#srv").textContent=`${s.server.name} · ${s.server.running?"listening on "+(s.server.addresses.join(", ")||"?")+" port "+s.server.port:(s.server.error||"not running")} · v${s.app.version}`;
  $("#devs").innerHTML=s.devices.length?s.devices.map(d=>{const a=d.active&&d.session;const sub=(a?`Backing up now… ${d.session.files} files (${human(d.session.bytes)})`:`Last backup: ${when(d.last_backup_finished)}${d.last_backup_status&&d.last_backup_status!="ok"?" ("+d.last_backup_status+")":""}`)+`\n${d.files.toLocaleString()} files · ${human(d.bytes)}`+(d.saved_on_phone?` · ${human(d.saved_on_phone)} freed on the phone`:"")+(d.model?`\n${d.model} · ${d.os||""} · seen ${when(d.last_seen)}`:"");
   return `<div class="row"><div class="t"><b>${esc(d.name)}</b><span>${esc(sub)}</span><label class="sw"><input type="checkbox" data-ra="${d.id}"${d.restore_access?" checked":""}> May restore other phones' backups</label></div><button class="x" data-rm="${d.id}" data-n="${esc(d.name)}">Unpair</button></div>`}).join(""):'<p class="d">No phones yet.</p>';
@@ -426,6 +446,8 @@ function render(){const s=S;$("#alpha").hidden=s.alpha.accepted;$("#alphaT").tex
  document.querySelectorAll("[data-cat]").forEach(sel=>{opts(sel,ids,s.category_locations[sel.dataset.cat]||"auto",names);sel.onchange=()=>api("assign",{category:sel.dataset.cat,location:sel.value}).then(load)});
  opts($("#mirror"),["",...s.locations.map(l=>l.id)],s.mirror_location||"",["Off",...s.locations.map(l=>l.label)]);
  if(document.activeElement!==$("#minfree"))$("#minfree").value=s.min_free_gb;$("#keepv").checked=s.keep_versions;
+ if(document.activeElement!==$("#warnDays"))$("#warnDays").value=s.warn_after_days;
+ $("#check").textContent=s.check.summary;$("#check").className=s.check.bad?"warn":"";$("#checkNow").disabled=s.check.forced;
  const t=s.transcode;$("#tcOn").checked=t.enabled;$("#tcKeep").checked=t.keep_small_copies;opts($("#tcEnc"),s.choices.encoder,t.encoder,["Automatic","VA-API (Intel/AMD GPU)","NVENC (NVIDIA GPU)","CPU"]);
  opts($("#tcCodec"),s.choices.codec,t.codec,["HEVC (smaller)","H.264 (most compatible)"]);opts($("#tcQ"),s.choices.quality,t.quality,["High","Balanced","Small"]);$("#tcH").value=String(t.target_height);
  const ts=s.transcoder,c=ts.caps||{};$("#caps").textContent=c.error?c.error:`GPU: ${Object.values(c.vaapi||{}).some(x=>x)?"VA-API ✓ ":""}${Object.values(c.nvenc||{}).some(x=>x)?"NVENC ✓":""}`||"no GPU encoder found (CPU is used)";
@@ -438,14 +460,17 @@ async function browse(p){try{const j=await api("browse?path="+encodeURIComponent
 $("#addLoc").onclick=()=>api("locations",{path:$("#locPath").value,label:$("#locLabel").value}).then(()=>{$("#locLabel").value="";load()});
 $("#mirror").onchange=()=>api("mirror",{location:$("#mirror").value}).then(load);
 $("#minfree").onchange=()=>api("settings",{min_free_gb:+$("#minfree").value}).then(load);
+$("#warnDays").onchange=()=>api("settings",{warn_after_days:+$("#warnDays").value}).then(load);
+$("#checkNow").onclick=()=>api("check",{}).then(load);
+$("#upd").onchange=()=>api("settings",{check_updates:$("#upd").checked}).then(load);
 $("#keepv").onchange=()=>api("settings",{keep_versions:$("#keepv").checked}).then(load);
 const tc=()=>api("settings",{transcode:{enabled:$("#tcOn").checked,keep_small_copies:$("#tcKeep").checked,encoder:$("#tcEnc").value,codec:$("#tcCodec").value,quality:$("#tcQ").value,target_height:+$("#tcH").value}}).then(load);
 ["#tcOn","#tcKeep","#tcEnc","#tcCodec","#tcQ","#tcH"].forEach(i=>$(i).onchange=tc);
 $("#alphaOk").onclick=()=>api("accept-alpha",{}).then(load);
 $("#retry").onclick=()=>api("transcodes/retry",{}).then(load);$("#detect").onclick=()=>api("encoders/detect",{}).then(load);
-$("#pairBtn").onclick=async()=>{const p=await api("pair",{restore:$("#pairRestore").checked});const known=new Set(S.devices.map(d=>d.id));
- const tick=()=>{const left=Math.max(0,Math.round(p.expires-Date.now()/1000));const fresh=S.devices.find(d=>!known.has(d.id));
-  if(fresh){$("#qr").innerHTML=`<p class="ok">Paired with ${esc(fresh.name)}.</p>`;clearInterval(pairTimer);return}
+$("#pairBtn").onclick=async()=>{const p=await api("pair",{restore:$("#pairRestore").checked});const known=new Map(S.devices.map(d=>[d.id,d.paired_at]));
+ const tick=()=>{const left=Math.max(0,Math.round(p.expires-Date.now()/1000));const fresh=S.devices.find(d=>known.get(d.id)!==d.paired_at);
+  if(fresh){$("#qr").innerHTML=`<p class="ok">Paired with ${esc(fresh.name)}${known.has(fresh.id)||fresh.files?" again. Its backup continues":""}.</p>`;clearInterval(pairTimer);return}
   if(!left){$("#qr").innerHTML='<p class="d">The code expired.</p>';clearInterval(pairTimer);return}
   $("#qrleft").textContent=`Valid for ${Math.floor(left/60)}:${String(left%60).padStart(2,"0")}`};
  $("#qr").innerHTML=`${p.svg||""}<div id="qrleft" class="d"></div><details><summary class="d">Can't scan? Paste this code into the app</summary><code>${esc(p.uri)}</code></details>`+(p.addresses.length?"":'<p class="warn">The server reports no LAN address. With Docker, use host networking.</p>');
