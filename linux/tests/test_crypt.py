@@ -215,6 +215,7 @@ class Server:
 
     def nothing_readable(self, *secret: bytes):
         """No content, file name or folder name of the phone is on any drive."""
+        self.assertTrue(all(len(s) >= 6 for s in secret), "encrypted data contains shorter ones by chance")
         for d in self.drives:
             for f in files_in(d):
                 if f.parent == d:
@@ -240,7 +241,7 @@ class NewFiles(Server, unittest.TestCase):
         path, data = self.name(), b"SECRET" * 200_000
         r, sha = self.phone.upload(path, "photos", data, split=700_001)  # the connection breaks at an odd place
         self.assertEqual(r["status"], "stored")
-        self.nothing_readable(b"SECRETSECRET", b"DCIM", b"Pixel 9")
+        self.nothing_readable(b"SECRETSECRET", b"/DCIM/", b"Pixel 9")
         self.assertEqual(self.restore(path), (200, data))
         self.assertEqual(self.restore(path, start=555_555), (206, data[555_555:]))
         self.assertEqual(self.restore(path, verify=1), (200, data))
@@ -292,7 +293,7 @@ class NewFiles(Server, unittest.TestCase):
         self.phone.upload("exports/sms.xml", "messages", b"<one/>")
         self.phone.upload("exports/sms.xml", "messages", b"<two/>")
         self.assertEqual(self.restore("exports/sms.xml"), (200, b"<two/>"))
-        self.nothing_readable(b"version", b"sms", b"<one/>")
+        self.nothing_readable(b"version", b"Messages", b"exports/sms", b"<one/>")
 
     def test_05_damage_is_found_and_repaired_from_the_mirror(self):
         self.core.config.update(lambda d: d.update(mirror_location=self.loc3))
@@ -362,6 +363,7 @@ class Videos(Server, unittest.TestCase):
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=10:duration=1", "-c:v",
                         "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(src)], check=True)
         path, data = self.name(ext="mp4"), src.read_bytes()
+        self.assertTrue(b"ftypisom" in data and b"\0\0\0lmvhd" in data)  # what is looked for below
         self.session()
         _, sha = self.phone.upload(path, "videos", data)
         self.session(False)
@@ -371,7 +373,7 @@ class Videos(Server, unittest.TestCase):
                 break
             time.sleep(0.1)
         self.assertEqual(job()["state"], "done", job()["error"])
-        self.nothing_readable(b"ftyp", b"moov")
+        self.nothing_readable(b"ftypisom", b"\0\0\0lmvhd")
         self.wait(lambda: not (self.core.paths.data_dir / "converting").exists())
         st, small, _ = self.phone.call("GET", f"/api/v1/transcodes/{sha}/download")
         self.assertEqual((st, hashlib.sha256(small).hexdigest()), (200, job()["out_sha256"]))
@@ -395,20 +397,20 @@ class EarlierFiles(Server, unittest.TestCase):
         self.switch(False)
         self.core.config.update(lambda d: d.update(mirror_location=self.loc3))
         a, b, moved, doc = self.name(), self.name(), self.name("Moved"), self.name("Documents", "txt")
-        content = {a: b"PLAIN" * 100_000, b: b"", moved: b"PLAIN" * 100_000}
+        content = {a: b"READABLE" * 100_000, b: b"", moved: b"READABLE" * 100_000}
         for p in (a, b, moved):
             self.phone.upload(p, "photos", content[p], mtime=1_500_000_000)
-        for text in (b"PLAIN first", b"PLAIN second"):
+        for text in (b"READABLE first", b"READABLE second"):
             self.phone.upload(doc, "files", text)
             self.phone.upload("exports/calls.xml", "calls", text)
             time.sleep(1.1)  # exports have the second in their name
-        content |= {doc: b"PLAIN second", "exports/calls.xml": b"PLAIN second"}
+        content |= {doc: b"READABLE second", "exports/calls.xml": b"READABLE second"}
         self.wait(lambda: not self.core.db.query("SELECT 1 FROM files WHERE mirrored <> 1"))
         before = {p: (self.row(p)["rel_path"], self.file(p).stat().st_mtime) for p in content}
         self.assertEqual(self.file(a).read_bytes(), content[a])
 
         self.switch(True)
-        self.nothing_readable(b"PLAIN", b"calls")
+        self.nothing_readable(b"READABLE", b"Call log", b"exports/calls")
         for p, data in content.items():
             self.assertEqual(self.restore(p), (200, data), p)
             self.assertEqual(self.file(p).read_bytes(), self.file(p, self.hdd3).read_bytes())
@@ -462,7 +464,7 @@ class EarlierFiles(Server, unittest.TestCase):
     def test_13_mirror_that_was_not_connected(self):
         self.switch(False)
         self.core.config.update(lambda d: d.update(mirror_location=self.loc3))
-        path, data = self.name(), b"PLAIN" * 5000
+        path, data = self.name(), b"READABLE" * 5000
         self.phone.upload(path, "photos", data)
         self.wait(lambda: self.row(path)["mirrored"] == 1)
         marker = (self.hdd3 / MARKER).read_bytes()
@@ -478,7 +480,7 @@ class EarlierFiles(Server, unittest.TestCase):
         self.converted(True)
         self.assertFalse(old.exists())
         self.assertEqual(self.file(path, self.hdd3).read_bytes(), self.file(path).read_bytes())
-        self.nothing_readable(b"PLAIN")
+        self.nothing_readable(b"READABLE")
 
     def test_14_switched_back_while_working(self):
         self.switch(False)
@@ -499,12 +501,12 @@ class EarlierFiles(Server, unittest.TestCase):
         self.switch(False)
         path, data = self.name(), os.urandom(3000)
         self.phone.upload(path, "photos", data)
-        self.file(path).write_bytes(b"PLAIN damaged")
+        self.file(path).write_bytes(b"READABLE damaged")
         self.phone.upload(path, "photos", data)
         self.assertEqual(len(files_in(self.devdir() / ".damaged")), 1)
         self.switch(True)
         self.wait(lambda: files_in(self.devdir() / ".damaged")[0].name.endswith(SEALED))
-        self.nothing_readable(b"PLAIN")
+        self.nothing_readable(b"READABLE")
         self.assertEqual(self.restore(path), (200, data))
 
     def test_15_unpaired_phone(self):
@@ -518,15 +520,15 @@ class EarlierFiles(Server, unittest.TestCase):
             other.auth = f"Bearer {r['device_id']}.{r['device_key']}"
             return r
         first = pair()
-        other.upload("primary/DCIM/o.jpg", "photos", b"PLAIN other phone")
+        other.upload("primary/DCIM/o.jpg", "photos", b"READABLE other phone")
         self.core.remove_device(first["device_id"])
         self.switch(True)
         self.assertEqual([f for f in files_in(self.hdd1 / "Other") if not f.name.endswith(SEALED)], [])
         again = pair()
         self.assertTrue(again["continued"])
-        self.assertEqual(other.upload("primary/DCIM/o.jpg", "photos", b"PLAIN other phone")[0], "have")
+        self.assertEqual(other.upload("primary/DCIM/o.jpg", "photos", b"READABLE other phone")[0], "have")
         st, data, _ = other.call("GET", f"/api/v1/restore/{again['device_id']}/file?path=primary/DCIM/o.jpg")
-        self.assertEqual((st, data), (200, b"PLAIN other phone"))
+        self.assertEqual((st, data), (200, b"READABLE other phone"))
         self.core.remove_device(again["device_id"])
         shutil.rmtree(self.hdd1 / "Other")
         self.core.db.execute("DELETE FROM unpaired_files")

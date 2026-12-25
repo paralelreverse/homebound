@@ -419,7 +419,7 @@ class Vault:
 
     def key_of(self, key_id: bytes) -> bytes:
         if key_id != self._id or not self._key:
-            raise Locked("This file is encrypted with a key that isn't on this PC.")
+            raise Locked("The encrypted backup is locked. Enter its password on the PC, under Storage.")
         return self._key
 
     # -------------------------------------------------------- password

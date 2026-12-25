@@ -58,7 +58,7 @@ class PasswordDialog(Adw.Dialog):
         self.first.connect("entry-activated", lambda *_: self._go() if what == "unlock" else self.second.grab_focus())
         self.second.connect("entry-activated", lambda *_: self._go())
         box.append(_list(self.first, *([] if what == "unlock" else [self.second])))
-        self.problem = Gtk.Label(wrap=True, xalign=0, css_classes=["error"], visible=False)
+        self.problem = Gtk.Label(wrap=True, xalign=0, css_classes=["error"])  # always there: the dialog doesn't grow
         box.append(self.problem)
         self.button = Gtk.Button(label=button, halign=Gtk.Align.END, css_classes=["suggested-action", "pill"], sensitive=False)
         self.button.connect("clicked", lambda *_: self._go())
@@ -74,7 +74,6 @@ class PasswordDialog(Adw.Dialog):
 
     def _say(self, text: str) -> None:
         self.problem.set_label(text)
-        self.problem.set_visible(bool(text))
 
     def _go(self):
         if not self.button.get_sensitive():

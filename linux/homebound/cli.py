@@ -289,9 +289,13 @@ def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
     from .core import HomeboundCore
     from .storage import StorageError
+    core = None
     try:
         core = None if args.cmd == "decrypt" else HomeboundCore()
         return COMMANDS[args.cmd](core, args)
     except StorageError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+    finally:
+        if core and args.cmd != "serve":  # its background work may still be using it
+            core.db.close()
