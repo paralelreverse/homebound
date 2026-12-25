@@ -13,3 +13,6 @@ keystore.properties
 *.pem
 .env
 *.sqlite3*
+
+# Finished downloads for this PC (the published ones are on the Releases page)
+dist/

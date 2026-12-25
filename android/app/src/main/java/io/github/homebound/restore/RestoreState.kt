@@ -55,6 +55,9 @@ class RestoreState(context: Context) {
         else -> File(dir, "apps.json")
     }
 
+    /** The single files the user picked, as the PC described them. */
+    val pickedFile: File get() = File(dir, "picked.json")
+
     fun isPending(step: String) = stepFile(step).exists() && !isDone(step)
     fun isDone(step: String) = p.contains("done_$step")
     fun result(step: String): String = p.getString("done_$step", "")!!
