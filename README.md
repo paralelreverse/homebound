@@ -197,7 +197,7 @@ On TrueNAS or Docker, see [truenas/README.md](truenas/README.md).
 
 ```sh
 cd linux
-python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py tests/test_browse.py -v
+python3 -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py tests/test_browse.py tests/test_updates.py -v
 ```
 
 The end-to-end test starts the real HTTPS server and acts like a phone. It covers pairing (one-time

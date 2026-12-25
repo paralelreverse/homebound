@@ -65,7 +65,7 @@ Files that git ignores aren't copied. For Android builds, copy `android/local.pr
 
 | Part | Where | Check |
 |---|---|---|
-| Server, CLI, admin page | `linux/homebound/` | `cd linux && python -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py tests/test_browse.py` (needs `ffmpeg`, otherwise the video test is skipped) |
+| Server, CLI, admin page | `linux/homebound/` | `cd linux && python -m unittest tests/test_e2e.py tests/test_link.py tests/test_check.py tests/test_alerts.py tests/test_pairing.py tests/test_browse.py tests/test_updates.py` (needs `ffmpeg`, otherwise the video test is skipped) |
 | Desktop app | `linux/homebound/gui/` | needs Linux with GTK 4 and libadwaita |
 | Android app | `android/` | `cd android && ./gradlew assembleDebug` (JDK 17 or newer, Android SDK) |
 | TrueNAS / Docker | `truenas/` | `docker build -t homebound:1.3.1 -f truenas/Dockerfile .` |

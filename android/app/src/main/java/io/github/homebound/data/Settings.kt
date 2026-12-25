@@ -129,6 +129,13 @@ class Settings(context: Context) {
     var warningsTold: String
         get() = p.getString("warnings_told", "{}")!!
         set(v) = p.edit { putString("warnings_told", v) }
+    /** The newest version the PC knows of, and the one the user was told about (see NewVersion). */
+    var latestVersion: String
+        get() = p.getString("latest_version", "")!!
+        set(v) = p.edit { putString("latest_version", v) }
+    var versionTold: String
+        get() = p.getString("version_told", "")!!
+        set(v) = p.edit { putString("version_told", v) }
     var lastAttempt: Long
         get() = p.getLong("last_attempt", 0)
         set(v) = p.edit { putLong("last_attempt", v) }

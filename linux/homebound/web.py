@@ -201,6 +201,7 @@ class AdminHandler(BaseHTTPRequestHandler):
             "mirror": core.mirror.status,
             "check": {**core.checker.status(), "summary": core.checker.summary()},
             "alerts": core.alerts.current(),
+            "updates": core.updates.status(),
             "warn_after_days": cfg["warn_after_days"],
             "min_free_gb": cfg["min_free_gb"],
             "keep_versions": cfg["keep_versions"],
@@ -290,6 +291,8 @@ class AdminHandler(BaseHTTPRequestHandler):
                 d["min_free_gb"] = max(0.0, float(b["min_free_gb"]))
             if "warn_after_days" in b:
                 d["warn_after_days"] = max(0, min(365, int(b["warn_after_days"])))
+            if "check_updates" in b:
+                d["check_updates"] = bool(b["check_updates"])
             if "keep_versions" in b:
                 d["keep_versions"] = bool(b["keep_versions"])
             tc = d["transcode"]
@@ -365,7 +368,7 @@ section{display:none}section.on{display:block}
 .card h2{font-size:15px;margin:0 0 4px}.card p.d{color:var(--dim);margin:0 0 12px;font-size:13px}
 .row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
 .row .t{flex:1;min-width:0}.row .t b{display:block}.row .t span{color:var(--dim);font-size:13px;white-space:pre-line;overflow-wrap:anywhere}
-button.b{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+a.b{display:inline-block;text-decoration:none;white-space:nowrap}a.b,button.b{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
 button.g{background:none;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
 button.x{background:none;border:1px solid var(--line);color:var(--bad);border-radius:8px;padding:6px 10px;cursor:pointer}
 input[type=text],input[type=number],select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit}
@@ -386,6 +389,7 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
 <nav><button data-p="phones" class="on">Phones</button><button data-p="storage">Storage</button><button data-p="videos">Videos</button><button data-p="activity">Activity</button></nav></header>
 <main>
 <div class="card" id="alerts" hidden></div>
+<div class="card" id="newV" hidden><div class="row"><div class="t"><b id="newVT"></b><span>The page says what is new and how to install it. Your backups and settings stay.</span></div><a class="b" id="newVA" target="_blank" rel="noopener noreferrer">Open the page</a></div></div>
 <section id="phones" class="on">
  <div class="card"><h2>Pair a phone</h2><p class="d">Install Proto-link on the phone, join the same Wi-Fi as this server, then scan the code.</p>
   <label class="sw"><input type="checkbox" id="pairRestore"> This is a new phone that should restore another phone's backup</label>
@@ -401,6 +405,7 @@ code{font-size:12px;overflow-wrap:anywhere;color:var(--dim)}
   <div class="row"><div class="t"><b>Keep free on each drive (GB)</b></div><input type="number" id="minfree" min="0" style="width:90px"></div>
   <div class="row"><div class="t"><b>Warn after days without a backup</b><span>Also when the mirror drive isn't connected that long. 0 = never</span></div><input type="number" id="warnDays" min="0" max="365" style="width:90px"></div>
   <div class="row"><div class="t"><b>Keep older versions</b><span>When a file changes on the phone, keep the previous version</span></div><input type="checkbox" id="keepv"></div>
+  <div class="row"><div class="t"><b>Tell me about new versions</b><span>Asks GitHub once a day. Nothing about you is sent.</span></div><input type="checkbox" id="upd"></div>
   <div class="row"><div class="t"><b>Backup check</b><span id="check"></span></div><button class="g" id="checkNow">Check now</button></div></div>
 </section>
 <section id="videos">
@@ -428,6 +433,7 @@ function opts(sel,list,cur,labels){sel.innerHTML=list.map((v,i)=>`<option value=
 function render(){const s=S;$("#alpha").hidden=s.alpha.accepted;$("#alphaT").textContent=s.alpha.title;$("#alphaBar").textContent=s.alpha.short;
  if(!$("#alphaB").children.length)$("#alphaB").innerHTML=s.alpha.text.map(t=>`<p>${esc(t)}</p>`).join("");
  $("#alerts").hidden=!s.alerts.length;$("#alerts").innerHTML=`<h2>Needs attention</h2>`+s.alerts.map(a=>`<div class="row"><div class="t"><b class="${a.level=="error"?"bad":"warn"}">${esc(a.title)}</b><span>${esc(a.text)}</span></div></div>`).join("");
+ $("#newV").hidden=!s.updates.version;$("#newVT").textContent=`${s.app.name} ${s.updates.version} is out`;$("#newVA").href=s.updates.page;$("#upd").checked=s.updates.enabled;
  $("#srv").textContent=`${s.server.name} · ${s.server.running?"listening on "+(s.server.addresses.join(", ")||"?")+" port "+s.server.port:(s.server.error||"not running")} · v${s.app.version}`;
  $("#devs").innerHTML=s.devices.length?s.devices.map(d=>{const a=d.active&&d.session;const sub=(a?`Backing up now… ${d.session.files} files (${human(d.session.bytes)})`:`Last backup: ${when(d.last_backup_finished)}${d.last_backup_status&&d.last_backup_status!="ok"?" ("+d.last_backup_status+")":""}`)+`\n${d.files.toLocaleString()} files · ${human(d.bytes)}`+(d.saved_on_phone?` · ${human(d.saved_on_phone)} freed on the phone`:"")+(d.model?`\n${d.model} · ${d.os||""} · seen ${when(d.last_seen)}`:"");
   return `<div class="row"><div class="t"><b>${esc(d.name)}</b><span>${esc(sub)}</span><label class="sw"><input type="checkbox" data-ra="${d.id}"${d.restore_access?" checked":""}> May restore other phones' backups</label></div><button class="x" data-rm="${d.id}" data-n="${esc(d.name)}">Unpair</button></div>`}).join(""):'<p class="d">No phones yet.</p>';
@@ -456,6 +462,7 @@ $("#mirror").onchange=()=>api("mirror",{location:$("#mirror").value}).then(load)
 $("#minfree").onchange=()=>api("settings",{min_free_gb:+$("#minfree").value}).then(load);
 $("#warnDays").onchange=()=>api("settings",{warn_after_days:+$("#warnDays").value}).then(load);
 $("#checkNow").onclick=()=>api("check",{}).then(load);
+$("#upd").onchange=()=>api("settings",{check_updates:$("#upd").checked}).then(load);
 $("#keepv").onchange=()=>api("settings",{keep_versions:$("#keepv").checked}).then(load);
 const tc=()=>api("settings",{transcode:{enabled:$("#tcOn").checked,keep_small_copies:$("#tcKeep").checked,encoder:$("#tcEnc").value,codec:$("#tcCodec").value,quality:$("#tcQ").value,target_height:+$("#tcH").value}}).then(load);
 ["#tcOn","#tcKeep","#tcEnc","#tcCodec","#tcQ","#tcH"].forEach(i=>$(i).onchange=tc);

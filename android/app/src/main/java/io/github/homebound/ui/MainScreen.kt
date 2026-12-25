@@ -53,6 +53,7 @@ import androidx.work.WorkManager
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import io.github.homebound.MainActivity
+import io.github.homebound.backup.NewVersion
 import io.github.homebound.backup.Warnings
 import io.github.homebound.backup.formatBytes
 import io.github.homebound.data.ActivityLog
@@ -143,6 +144,7 @@ fun MainScreen(activity: MainActivity) {
             if (!paired) {
                 item { PairCard(pairBusy, pairError, ::pair) }
             } else {
+                item { NewVersionCard(tick + refresh + if (running == null) 0 else 1) }
                 item { StatusCard(settings, running, waiting, tick + refresh) }
                 item { LinkCard(settings, tick + refresh) { refresh++ } }
                 item { PermissionsCard(settings, tick + refresh) { refresh++ } }
@@ -246,6 +248,17 @@ private fun PairCard(busy: Boolean, error: String?, onCode: (String) -> Unit) {
 }
 
 // ---------------------------------------------------------------------- status
+
+@Composable
+private fun NewVersionCard(key: Int) {
+    val ctx = LocalContext.current
+    val version = remember(key) { NewVersion.available(ctx) } ?: return
+    SectionCard("Proto-link $version is out") {
+        Text("This phone has ${NewVersion.installed(ctx)}. Download the new APK and install it over this version: the pairing and " +
+            "your settings stay. Update Proto-link on the PC as well.", style = MaterialTheme.typography.bodySmall)
+        Button(onClick = { ctx.tryStart(NewVersion.page(version)) }) { Text("Open the download page") }
+    }
+}
 
 @Composable
 private fun StatusCard(settings: Settings, running: WorkInfo?, waiting: Boolean, tick: Int) {

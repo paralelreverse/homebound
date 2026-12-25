@@ -119,6 +119,7 @@ class BackupEngine(
         try {
             val start = api.sessionStart(settings.replaceVideos, manual, Pairing.phoneId(ctx, settings.serverId))
             Warnings.fromPc(ctx, start)
+            NewVersion.fromPc(ctx, start)
             log("Home! Connected to ${settings.serverName} (${ep.host})")
             if (start.optInt("locations_online", 1) == 0) {
                 throw ApiException(507, "storage_unavailable",
