@@ -11,6 +11,14 @@ What changed, which agent did it, and how far it was tested. Newest first. Agent
   it upright, leaves out place and camera details, and sends it as an MMS. The PC shows whether it was sent, and why not. *Try Again* works for pictures sent from the PC.
 - New requests `sms.picture` and `mms.send` (see `docs/PROTOCOL.md`). Older phone apps answer that they can't do it yet; older PCs keep seeing "[Attachment: see the phone]".
 
+**Tested** (pictures in messages)
+- Android 16 emulator with a stand-in for the mobile network: sent, refused, no mobile data yet (sent as soon as it was there), repeated requests
+  are sent once, unreadable files and senders without a number. A turned photo arrives upright and without its place, a
+  transparent one on white, a GIF still moves. Android's own parser reads the messages, and Android stores them with the conversation.
+  Emulators forbid picture messages, so this needed a test build that overrides that one setting.
+- Server tests for both transfers; the desktop app on GitHub with a stand-in phone.
+- **Not tested:** a real SIM card and network, pictures received from other people, two SIM cards, Android 8 (its own way to turn and shrink pictures).
+
 **New versions** (claude)
 - The PC asks GitHub once a day whether a newer version is out and tells the user once: pop-up and banner in the desktop app,
   the admin page, `homebound status`, and the phone (told by the PC at a backup; the phone doesn't ask GitHub itself).
